@@ -1,0 +1,375 @@
+import express from "express";
+import path from "path";
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { createServer as createViteServer } from "vite";
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+
+function getAIClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("MISSING_API_KEY: 未偵測到 GEMINI_API_KEY，請於 Settings > Secrets 設定。");
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
+
+function formatAIError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes("MISSING_API_KEY")) {
+    return { status: 500, message: raw };
+  }
+  if (raw.includes("PERMISSION_DENIED") || raw.includes("API_KEY_INVALID") || raw.includes("403")) {
+    return { status: 403, message: "Gemini API 金鑰無效或權限不足，請檢查 Settings > Secrets 設定。" };
+  }
+  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
+    return { status: 429, message: "目前請求過多或配額已達上限，請稍後再試。" };
+  }
+  return { status: 500, message: `AI 服務處理失敗：${raw}` };
+}
+
+interface WeeklyBlockInput {
+  id: string;
+  title: string;
+  category: string;
+  dayOfWeek: number;
+  startTime: string;
+  endTime: string;
+}
+
+interface TaskInput {
+  id: string;
+  title: string;
+  course: string;
+  difficulty: number;
+  estimatedMinutes: number;
+  completedMinutes: number;
+  deadline: string;
+  importance: string;
+  isSudden: boolean;
+  status: string;
+  notes?: string;
+}
+
+interface FocusLogInput {
+  taskTitle: string;
+  difficulty: number;
+  estimatedMinutes: number;
+  actualMinutes: number;
+  hourOfDay: number;
+  cognitiveState: string;
+  note: string;
+  createdAt: string;
+}
+
+const DAY_NAMES = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: "2mb" }));
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.post("/api/ai/schedule", async (req, res) => {
+    try {
+      const {
+        weeklyBlocks = [],
+        tasks = [],
+        focusLogs = [],
+        mode = "initial",
+        suddenContext = "",
+        currentDayOfWeek = 0,
+        currentTime = "09:00",
+        freeSlotsSummary = [],
+      } = req.body as {
+        weeklyBlocks: WeeklyBlockInput[];
+        tasks: TaskInput[];
+        focusLogs: FocusLogInput[];
+        mode: "initial" | "replan";
+        suddenContext?: string;
+        currentDayOfWeek: number;
+        currentTime: string;
+        freeSlotsSummary: Array<{
+          dayOfWeek: number;
+          startTime: string;
+          endTime: string;
+          minutes: number;
+        }>;
+      };
+
+      const pendingTasks = tasks.filter((t) => t.status !== "done");
+      if (pendingTasks.length === 0) {
+        return res.json({
+          summary: "目前沒有待辦任務，建議將課餘空檔留給預習或休息。",
+          calibrationInsights: ["尚無待排程的任務項目。"],
+          firstStepAdvice: "可隨時點擊右上方「新增任務 / 突發事項」加入本週作業或臨時交辦事項。",
+          microGapTips: ["15–30 分鐘的課間空檔適合整理當堂筆記，避免無意識滑手機。"],
+          scheduledBlocks: [],
+          generatedAt: new Date().toISOString(),
+        });
+      }
+
+      const ai = getAIClient();
+
+      const prompt = `
+你是一位專為台灣大學生設計的時間管理與認知節律排程專家。現在是「${DAY_NAMES[currentDayOfWeek] ?? "週一"} ${currentTime}」，排程模式為「${mode === "replan" ? "突發事件動態重排" : "初次智慧時間規劃"}」。
+${suddenContext ? `剛發生的突發狀況：${suddenContext}` : ""}
+
+請根據以下資料，為學生把待辦任務安排進「真正可用的空閒時段（freeSlots）」中：
+【核心規則】
+1. **絕對不可與固定課表重疊**：所有建議的 scheduledBlocks 必須嚴格落在提供的「可用空檔 freeSlots」時間範圍內（startTime >= slot.startTime 且 endTime <= slot.endTime）。
+2. **解決三大痛點**：
+   - 痛點 1（瑣碎時間滑手機）：針對 20–45 分鐘的短空檔，安排低啟動門檻任務或大任務的「破題/閱讀/大綱/單字微任務」（slotType = "micro"），給出具體可立即執行的微步驟，避免學生打開手機。
+   - 痛點 2（作業太多不知從何開始）：優先排序綜合考量「截止日期急迫性」、「重要性分級 (S > A > B > C)」、「突發急件 (isSudden)」，並在 firstStepAdvice 明確指出現在最該先做的第一件事與前 10 分鐘怎麼開始。
+   - 痛點 3（突發事情打亂計畫）：若為動態重排或有突發事項，優先保護 S 級與即將截止的任務，將低優先任務順延至後續空檔，並說明如何吸收衝擊。
+3. **學習歷史專注狀態與時長校準（關鍵！）**：
+   - 分析 focusLogs 中不同時段 (hourOfDay) 的「當下做事狀態 (cognitiveState)」與備註。
+   - 將難度 4–5 的高燒腦任務優先放在學生表現「思路清晰 / 專注高效 / 靈感湧現」的黃金時段；將「略感疲憊 / 容易分心」的時段安排難度 1–2 的機械性或微任務。
+   - 比較 focusLogs 的 actualMinutes 與 estimatedMinutes，若學生普遍低估高難度任務時間，請在排程時預留 15%–30% 緩衝並在 calibrationInsights 明確說明。
+4. 每個 scheduledBlock 時長建議在 20 到 120 分鐘之間。若單一任務所需剩餘時間較長，可拆成多個時段（例如第 1 段先做破題與大綱，第 2 段做實作）。今天及未來幾天內請安排 5 至 12 個最關鍵的執行區塊。
+
+【每週固定課表與行程】
+${JSON.stringify(weeklyBlocks.map((b) => ({ day: DAY_NAMES[b.dayOfWeek], start: b.startTime, end: b.endTime, title: b.title, cat: b.category })))}
+
+【系統已計算出的每週可用空檔（僅可於以下區間排程）】
+${JSON.stringify(freeSlotsSummary.map((s) => ({ dayOfWeek: s.dayOfWeek, day: DAY_NAMES[s.dayOfWeek], startTime: s.startTime, endTime: s.endTime, minutes: s.minutes })))}
+
+【待辦任務清單】
+${JSON.stringify(pendingTasks.map((t) => ({
+  id: t.id,
+  title: t.title,
+  course: t.course,
+  difficulty: t.difficulty,
+  remainingMinutes: Math.max(15, t.estimatedMinutes - t.completedMinutes),
+  deadline: t.deadline,
+  importance: t.importance,
+  isSudden: t.isSudden,
+})))}
+
+【歷史專注時長與狀態紀錄（用於優化排程）】
+${JSON.stringify(focusLogs)}
+`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: {
+                type: Type.STRING,
+                description: "總結本次排程邏輯，以及如何處理突發狀況與結合歷史專注狀態（2-3句繁體中文）。",
+              },
+              calibrationInsights: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "根據歷史專注紀錄歸納出的 2 到 3 條個人節律與估時校準洞察。",
+              },
+              firstStepAdvice: {
+                type: Type.STRING,
+                description: "針對「作業太多不知從何開始」，具體指出當下最該先啟動的任務與前 10 分鐘破題動作。",
+              },
+              microGapTips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "針對 20-45 分鐘課間瑣碎時間的具體執行建議（取代滑手機），2 到 3 條。",
+              },
+              scheduledBlocks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    taskId: { type: Type.STRING },
+                    taskTitle: { type: Type.STRING },
+                    dayOfWeek: { type: Type.INTEGER, description: "0=週一 到 6=週日" },
+                    startTime: { type: Type.STRING, description: "HH:MM 24小時制" },
+                    endTime: { type: Type.STRING, description: "HH:MM 24小時制" },
+                    slotType: { type: Type.STRING, description: "deep | micro | buffer" },
+                    reason: { type: Type.STRING, description: "為何排在此時段（結合難度、截止日或歷史專注狀態）" },
+                    suggestedFirstStep: { type: Type.STRING, description: "進入這個時段時的第一個具體行動" },
+                  },
+                  required: ["taskId", "taskTitle", "dayOfWeek", "startTime", "endTime", "slotType", "reason", "suggestedFirstStep"],
+                },
+              },
+            },
+            required: ["summary", "calibrationInsights", "firstStepAdvice", "microGapTips", "scheduledBlocks"],
+          },
+        },
+      });
+
+      const rawText = (response.text ?? "{}").trim();
+      const parsed = JSON.parse(rawText);
+      const blocks = Array.isArray(parsed.scheduledBlocks)
+        ? parsed.scheduledBlocks.map((b: Record<string, unknown>, idx: number) => ({
+            ...b,
+            id: `ai-blk-${Date.now()}-${idx}`,
+          }))
+        : [];
+
+      return res.json({
+        summary: parsed.summary || "已完成空檔時間配置。",
+        calibrationInsights: parsed.calibrationInsights || [],
+        firstStepAdvice: parsed.firstStepAdvice || "",
+        microGapTips: parsed.microGapTips || [],
+        scheduledBlocks: blocks,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const { status, message } = formatAIError(err);
+      return res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/breakdown", async (req, res) => {
+    try {
+      const { task } = req.body as { task: TaskInput };
+      if (!task || !task.title) {
+        return res.status(400).json({ error: "請提供有效的任務資料。" });
+      }
+      const ai = getAIClient();
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `請幫台灣大學生拆解這項任務，解決「作業太多不知道從何開始」的拖延卡關感。
+任務名稱：${task.title}
+課程/分類：${task.course}
+主觀難度：${task.difficulty}/5
+預估總時長：${task.estimatedMinutes} 分鐘
+重要性：${task.importance} 級
+截止日期：${task.deadline}
+補充說明：${task.notes || "無"}
+
+請拆解成 3 到 5 個具體、低啟動摩擦的步驟（第一步必須是 10–15 分鐘內能立刻做完的破題動作），並估計每步分鐘數。`,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              steps: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    minutes: { type: Type.INTEGER },
+                  },
+                  required: ["title", "minutes"],
+                },
+              },
+            },
+            required: ["steps"],
+          },
+        },
+      });
+      const parsed = JSON.parse((response.text ?? "{}").trim());
+      return res.json({ steps: parsed.steps || [] });
+    } catch (err) {
+      const { status, message } = formatAIError(err);
+      return res.status(status).json({ error: message });
+    }
+  });
+
+  app.post("/api/ai/study-assist", async (req, res) => {
+    try {
+      const {
+        task,
+        assistMode = "topic_ideation",
+        messages = [],
+      } = req.body as {
+        task?: Partial<TaskInput>;
+        assistMode: "topic_ideation" | "concept_tutor" | "task_breakdown" | "exam_prep";
+        messages: Array<{ role: "user" | "model"; text: string }>;
+      };
+
+      if (!messages || messages.length === 0) {
+        return res.status(400).json({ error: "請輸入課業問題或討論內容。" });
+      }
+
+      const modeInstructions: Record<string, string> = {
+        topic_ideation:
+          "你專長於期中/期末報告主題發想、研究問題收斂與報告架構設計。請給予台灣大學生 2-3 個有深度且可執行的切入角度，並附上建議的大綱結構。",
+        concept_tutor:
+          "你是一位循循善誘的課業助教（TA）。請用淺顯易懂的直覺比喻、公式或範例拆解複雜觀念，避免直接丟出空泛長文，最後提出一個檢核問題確認學生理解。",
+        task_breakdown:
+          "你專長於將龐大作業拆解成當下 15 分鐘就能開始的行動清單，協助學生克服完美主義與拖延。",
+        exam_prep:
+          "你專長於考前重點濃縮、易錯題型辨析與主動回憶（Active Recall）測驗練習。",
+      };
+
+      const taskContext = task?.title
+        ? `目前學生正在處理的任務資訊：
+- 作業/報告名稱：${task.title}
+- 課程：${task.course || "未分類"}
+- 主觀難度：${task.difficulty ?? 3}/5
+- 重要性：${task.importance || "A"}
+- 截止日：${task.deadline || "近期"}
+- 筆記/背景：${task.notes || "無"}`
+        : "目前未綁定特定作業，請依學生的提問提供大學課業協助。";
+
+      const systemInstruction = `你是「學程節拍 CampusFlow」內建的大學課業協作 AI 導師，請使用自然、專業且具啟發性的繁體中文回答。
+${modeInstructions[assistMode] || modeInstructions.topic_ideation}
+
+${taskContext}
+
+回答格式建議：結構清晰，適度使用編號條列與重點粗體，直接切入核心，不要說空洞的客套話。`;
+
+      const ai = getAIClient();
+      const contents = messages.map((m) => ({
+        role: m.role === "model" ? "model" : "user",
+        parts: [{ text: m.text }],
+      }));
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      return res.json({ reply: response.text || "抱歉，目前無法產生回覆，請重試。" });
+    } catch (err) {
+      const { status, message } = formatAIError(err);
+      return res.status(status).json({ error: message });
+    }
+  });
+
+  if (process.env.NODE_ENV !== "production") {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(express.static(distPath));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`CampusFlow server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

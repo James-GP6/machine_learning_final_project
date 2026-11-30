@@ -1,0 +1,8 @@
+{
+  "name": "機器學習概論期末專案",
+  "description": "專為大學生打造的 AI 智慧時間管理與課業協作平台，整合週課表空檔偵測、突發任務動態重排、專注狀態回饋校準與多 AI 課業導師。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
