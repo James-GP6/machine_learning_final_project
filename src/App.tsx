@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Menu, Plus, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -26,6 +26,10 @@ import { FocusCalibration } from "./components/FocusCalibration";
 import { AcademicAIStudio } from "./components/AcademicAIStudio";
 import { TaskModal } from "./components/TaskModal";
 import { FocusLogModal } from "./components/FocusLogModal";
+import {
+  TaskCompletionCelebration,
+  TaskCompletionDifficulty,
+} from "./components/TaskCompletionCelebration";
 
 const STORAGE_KEYS = {
   weekly: "campusflow_weekly_v1",
@@ -82,6 +86,11 @@ export default function App() {
   const [logModalTaskId, setLogModalTaskId] = useState<string | null>(null);
   const [logModalMinutes, setLogModalMinutes] = useState<number | undefined>(undefined);
   const [logModalStartHour, setLogModalStartHour] = useState<number | undefined>(undefined);
+  const [celebration, setCelebration] = useState<{
+    key: string;
+    taskTitle: string;
+    difficulty: TaskCompletionDifficulty;
+  } | null>(null);
 
   // Focus Timer
   const [activeTimerTaskId, setActiveTimerTaskId] = useState<string | null>(null);
@@ -277,7 +286,27 @@ export default function App() {
       setTimerSeconds(0);
       setIsTimerRunning(false);
     }
+
+    const completedTask = tasks.find((task) => task.id === logData.taskId);
+    if (markTaskDone && completedTask) {
+      triggerTaskCelebration(completedTask.title, completedTask.difficulty);
+    }
   };
+
+  const triggerTaskCelebration = useCallback(
+    (taskTitle: string, difficulty: TaskCompletionDifficulty) => {
+      setCelebration({
+        key: `${Date.now()}-${taskTitle}`,
+        taskTitle,
+        difficulty,
+      });
+    },
+    []
+  );
+
+  const handleCelebrationFinish = useCallback(() => {
+    setCelebration(null);
+  }, []);
 
   const handleResetSampleData = () => {
     setWeeklyBlocks(INITIAL_WEEKLY_BLOCKS);
@@ -436,13 +465,17 @@ export default function App() {
                 setTaskModalOpen(true);
               }}
               onToggleDone={(tid) =>
-                setTasks((prev) =>
-                  prev.map((t) =>
+                setTasks((prev) => {
+                  const target = prev.find((task) => task.id === tid);
+                  if (target && target.status !== "done") {
+                    triggerTaskCelebration(target.title, target.difficulty);
+                  }
+                  return prev.map((t) =>
                     t.id === tid
                       ? { ...t, status: t.status === "done" ? "todo" : "done" }
                       : t
-                  )
-                )
+                  );
+                })
               }
               onDeleteTask={(tid) =>
                 setTasks((prev) => prev.filter((t) => t.id !== tid))
@@ -522,6 +555,15 @@ export default function App() {
         onClose={() => setLogModalOpen(false)}
         onSaveLog={handleSaveFocusLog}
       />
+
+      {celebration && (
+        <TaskCompletionCelebration
+          key={celebration.key}
+          taskTitle={celebration.taskTitle}
+          difficulty={celebration.difficulty}
+          onFinish={handleCelebrationFinish}
+        />
+      )}
     </div>
   );
 }
