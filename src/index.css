@@ -13,6 +13,252 @@
   }
 }
 
+.app-shell {
+  --app-surface: #ffffff;
+  --app-sidebar: #0f172a;
+  --app-sidebar-raised: rgb(15 23 42 / 70%);
+  --app-sidebar-border: #1e293b;
+  --app-sidebar-hover: rgb(30 41 59 / 80%);
+  --app-dark-button: #0f172a;
+  --app-dark-button-hover: #1e293b;
+}
+
+.app-shell .bg-white {
+  background-color: var(--app-surface);
+}
+
+.app-shell .bg-white\/95 {
+  background-color: color-mix(in srgb, var(--app-surface) 95%, transparent);
+}
+
+.app-shell .bg-slate-900\/50 {
+  background-color: rgb(2 6 23 / 50%);
+}
+
+.app-shell button.bg-slate-900 {
+  background-color: var(--app-dark-button);
+}
+
+.app-shell button.hover\:bg-slate-800:hover {
+  background-color: var(--app-dark-button-hover);
+}
+
+.app-sidebar {
+  background-color: var(--app-sidebar);
+}
+
+.app-feature-panel {
+  background-color: var(--app-feature-panel, #0f172a);
+}
+
+.app-sidebar .bg-slate-900\/70 {
+  background-color: var(--app-sidebar-raised);
+}
+
+.app-sidebar .border-slate-800,
+.app-sidebar .border-slate-800\/90 {
+  border-color: var(--app-sidebar-border);
+}
+
+.app-sidebar .text-slate-200 {
+  color: #e2e8f0;
+}
+
+.app-sidebar .text-slate-300 {
+  color: #cbd5e1;
+}
+
+.app-sidebar .text-slate-400 {
+  color: #94a3b8;
+}
+
+.app-sidebar .text-slate-500 {
+  color: #64748b;
+}
+
+.app-sidebar .hover\:bg-slate-800\/80:hover {
+  background-color: var(--app-sidebar-hover);
+}
+
+.app-shell[data-theme="forest"] {
+  --app-surface: #f8fbf6;
+  --app-sidebar: #1d3224;
+  --app-sidebar-raised: rgb(29 50 36 / 70%);
+  --app-sidebar-border: #2a4030;
+  --app-sidebar-hover: rgb(42 64 48 / 80%);
+  --app-feature-panel: #1d3224;
+  --app-dark-button: #1d3224;
+  --app-dark-button-hover: #2a4030;
+  --color-slate-50: #f1f7f1;
+  --color-slate-100: #e5efe5;
+  --color-slate-200: #d0e0d1;
+  --color-slate-300: #b4cbb6;
+  --color-slate-400: #829c84;
+  --color-slate-500: #607c63;
+  --color-slate-600: #4b654e;
+  --color-slate-700: #3a523d;
+  --color-slate-800: #2a4030;
+  --color-slate-900: #1d3224;
+  --color-slate-950: #132419;
+  --color-stone-50: #f3f6f0;
+  --color-stone-100: #e8eee4;
+  --color-stone-200: #d2ddcc;
+  --color-stone-300: #b7c8ae;
+  --color-stone-400: #83977b;
+  --color-stone-500: #63765b;
+  --color-stone-600: #4f6248;
+  --color-stone-700: #3d4f38;
+  --color-stone-800: #2e3e2b;
+  --color-stone-900: #223121;
+  --color-blue-50: #edf7ee;
+  --color-blue-100: #dceedd;
+  --color-blue-200: #b8d9ba;
+  --color-blue-300: #8cbe90;
+  --color-blue-400: #5c9d64;
+  --color-blue-500: #3f8348;
+  --color-blue-600: #2f6d3a;
+  --color-blue-700: #255832;
+  --color-blue-800: #20472b;
+  --color-blue-900: #1b3d25;
+  --color-blue-950: #142f1d;
+  --color-indigo-50: #eff6ed;
+  --color-indigo-100: #dfeedd;
+  --color-indigo-200: #c2dcbf;
+  --color-indigo-600: #376d3b;
+  --color-indigo-700: #2c5a32;
+  --color-indigo-950: #18371f;
+}
+
+.app-shell[data-theme="night"] {
+  color-scheme: dark;
+  --app-surface: #111a2b;
+  --app-sidebar: #080f1c;
+  --app-sidebar-raised: rgb(20 30 49 / 78%);
+  --app-sidebar-border: #1c2a43;
+  --app-sidebar-hover: rgb(28 42 67 / 85%);
+  --app-feature-panel: #080f1c;
+  --app-dark-button: #16233a;
+  --app-dark-button-hover: #1c2a43;
+  --color-slate-50: #080f1c;
+  --color-slate-100: #0d1728;
+  --color-slate-200: #1c2a43;
+  --color-slate-300: #2b3c58;
+  --color-slate-400: #62758f;
+  --color-slate-500: #91a4bc;
+  --color-slate-600: #bdc9d8;
+  --color-slate-700: #d6dfeb;
+  --color-slate-800: #e6edf5;
+  --color-slate-900: #f4f7fb;
+  --color-slate-950: #ffffff;
+  --color-stone-50: #151d2b;
+  --color-stone-100: #1b2638;
+  --color-stone-200: #2b3a50;
+  --color-stone-300: #3e5069;
+  --color-stone-400: #75859a;
+  --color-stone-500: #a4b0c1;
+  --color-stone-600: #c2ccda;
+  --color-stone-700: #d5deea;
+  --color-stone-800: #e5ebf3;
+  --color-stone-900: #f4f7fb;
+  --color-blue-50: #10233d;
+  --color-blue-100: #17365b;
+  --color-blue-200: #245181;
+  --color-blue-300: #3374ad;
+  --color-blue-400: #4b9ad2;
+  --color-blue-500: #38a8dd;
+  --color-blue-600: #168fc9;
+  --color-blue-700: #59b5e3;
+  --color-blue-800: #1d5e87;
+  --color-blue-900: #153f60;
+  --color-blue-950: #102b46;
+  --color-indigo-50: #1c2342;
+  --color-indigo-100: #29315c;
+  --color-indigo-200: #3c487b;
+  --color-indigo-600: #8797f2;
+  --color-indigo-700: #a7b2fa;
+  --color-indigo-950: #11152b;
+  --color-amber-50: #3b2b13;
+  --color-amber-100: #503813;
+  --color-amber-200: #77551c;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-red-50: #3b171c;
+  --color-red-100: #501d25;
+  --color-red-200: #7f2935;
+  --color-red-600: #fb7185;
+  --color-red-700: #fda4af;
+  --color-red-800: #fecdd3;
+  --color-emerald-50: #0d3329;
+  --color-emerald-100: #124437;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+}
+
+.app-shell[data-theme="dark"] {
+  color-scheme: dark;
+  --app-surface: #18181b;
+  --app-sidebar: #09090b;
+  --app-sidebar-raised: rgb(24 24 27 / 78%);
+  --app-sidebar-border: #27272a;
+  --app-sidebar-hover: rgb(39 39 42 / 85%);
+  --app-feature-panel: #09090b;
+  --app-dark-button: #18181b;
+  --app-dark-button-hover: #27272a;
+  --color-slate-50: #09090b;
+  --color-slate-100: #18181b;
+  --color-slate-200: #27272a;
+  --color-slate-300: #3f3f46;
+  --color-slate-400: #71717a;
+  --color-slate-500: #a1a1aa;
+  --color-slate-600: #d4d4d8;
+  --color-slate-700: #e4e4e7;
+  --color-slate-800: #f4f4f5;
+  --color-slate-900: #fafafa;
+  --color-slate-950: #ffffff;
+  --color-stone-50: #1c1c1e;
+  --color-stone-100: #29292c;
+  --color-stone-200: #38383c;
+  --color-stone-300: #4a4a50;
+  --color-stone-400: #77777e;
+  --color-stone-500: #a3a3aa;
+  --color-stone-600: #d1d1d6;
+  --color-stone-700: #e2e2e6;
+  --color-stone-800: #efeff1;
+  --color-stone-900: #fafafa;
+  --color-blue-50: #172554;
+  --color-blue-100: #1e3a8a;
+  --color-blue-200: #1d4ed8;
+  --color-blue-300: #3b82f6;
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+  --color-blue-700: #60a5fa;
+  --color-blue-800: #1e40af;
+  --color-blue-900: #1e3a8a;
+  --color-blue-950: #172554;
+  --color-indigo-50: #1e1b4b;
+  --color-indigo-100: #312e81;
+  --color-indigo-200: #4338ca;
+  --color-indigo-600: #818cf8;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-950: #1e1b4b;
+  --color-amber-50: #422006;
+  --color-amber-100: #713f12;
+  --color-amber-200: #854d0e;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-red-50: #450a0a;
+  --color-red-100: #7f1d1d;
+  --color-red-200: #991b1b;
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-emerald-50: #022c22;
+  --color-emerald-100: #064e3b;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+}
+
 .font-mono-tabular {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

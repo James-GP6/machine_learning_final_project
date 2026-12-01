@@ -58,7 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
 }) => {
   const content = (
-    <div className="flex h-full flex-col justify-between bg-[#0F172A] text-slate-200 border-r border-slate-800 w-[260px] shrink-0">
+    <div className="app-sidebar flex h-full flex-col justify-between bg-slate-900 text-slate-200 border-r border-slate-800 w-[260px] shrink-0">
       <div>
         {/* Brand Zone */}
         <div className="px-5 py-5 border-b border-slate-800/90 flex items-center gap-3">

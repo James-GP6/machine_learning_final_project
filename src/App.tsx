@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Menu, Plus, Sparkles } from "lucide-react";
+import { Menu, Plus, Settings, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   INITIAL_FOCUS_LOGS,
@@ -36,7 +36,17 @@ const STORAGE_KEYS = {
   tasks: "campusflow_tasks_v1",
   logs: "campusflow_logs_v1",
   analysis: "campusflow_analysis_v1",
+  theme: "campusflow_theme_v1",
 };
+
+const THEMES = [
+  { value: "forest", label: "森林 Forest" },
+  { value: "night", label: "夜色 Night" },
+  { value: "light", label: "明亮 Light" },
+  { value: "dark", label: "深色 Dark" },
+] as const;
+
+type AppTheme = (typeof THEMES)[number]["value"];
 
 function loadState<T>(key: string, fallback: T): T {
   try {
@@ -45,6 +55,15 @@ function loadState<T>(key: string, fallback: T): T {
     return JSON.parse(raw) as T;
   } catch {
     return fallback;
+  }
+}
+
+function loadTheme(): AppTheme {
+  try {
+    const savedTheme = localStorage.getItem(STORAGE_KEYS.theme);
+    return THEMES.find((theme) => theme.value === savedTheme)?.value ?? "light";
+  } catch {
+    return "light";
   }
 }
 
@@ -59,6 +78,8 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>("today");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>(loadTheme);
 
   const [weeklyBlocks, setWeeklyBlocks] = useState<WeeklyBlock[]>(() =>
     loadState(STORAGE_KEYS.weekly, INITIAL_WEEKLY_BLOCKS)
@@ -117,6 +138,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.analysis, JSON.stringify(analysis));
   }, [analysis]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.theme, theme);
+  }, [theme]);
 
   // Timer tick
   useEffect(() => {
@@ -204,6 +229,14 @@ export default function App() {
         nextTasks
       );
     }
+  };
+
+  const handleDeleteTask = (taskId: string) => {
+    setTasks((prev) => prev.filter((task) => task.id !== taskId));
+    setAnalysis((prev) => ({
+      ...prev,
+      scheduledBlocks: prev.scheduledBlocks.filter((block) => block.taskId !== taskId),
+    }));
   };
 
   const handleBreakdownTask = async (taskId: string) => {
@@ -329,7 +362,7 @@ export default function App() {
   const headerMeta = VIEW_TITLES[activeView];
 
   return (
-    <div className="min-h-screen flex bg-[#F5F7FA] text-slate-900">
+    <div className="app-shell min-h-screen flex bg-slate-50 text-slate-900" data-theme={theme}>
       <Sidebar
         activeView={activeView}
         onSelectView={setActiveView}
@@ -366,6 +399,48 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((open) => !open)}
+                aria-label="開啟設定"
+                aria-expanded={settingsOpen}
+                aria-controls="theme-settings"
+                className="inline-flex items-center justify-center p-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+              {settingsOpen && (
+                <div
+                  id="theme-settings"
+                  className="absolute right-0 top-full mt-2 z-40 w-56 p-4 bg-white border border-slate-200 rounded-xl shadow-lg"
+                >
+                  <label
+                    htmlFor="app-theme"
+                    className="block text-xs font-semibold text-slate-700 mb-2"
+                  >
+                    外觀主題
+                  </label>
+                  <select
+                    id="app-theme"
+                    value={theme}
+                    onChange={(event) => {
+                      const selectedTheme = THEMES.find(
+                        (option) => option.value === event.target.value
+                      );
+                      if (selectedTheme) setTheme(selectedTheme.value);
+                    }}
+                    className="w-full px-3 py-2 text-sm bg-white text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                  >
+                    {THEMES.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
             <button
               onClick={() => runAISchedule("initial")}
               disabled={isScheduling}
@@ -477,9 +552,7 @@ export default function App() {
                   );
                 })
               }
-              onDeleteTask={(tid) =>
-                setTasks((prev) => prev.filter((t) => t.id !== tid))
-              }
+              onDeleteTask={handleDeleteTask}
               onStartTimer={handleStartTimer}
               onBreakdownTask={handleBreakdownTask}
               onToggleSubStep={(tid, sid) =>

@@ -150,7 +150,7 @@ export const TodayCommandCenter: React.FC<TodayCommandCenterProps> = ({
           </div>
 
           {/* Right: Sleek Dark Slate Focus Timer Console */}
-          <div className="lg:col-span-5 bg-[#0F172A] text-white p-6 sm:p-7 flex flex-col justify-between gap-5">
+          <div className="app-feature-panel lg:col-span-5 bg-slate-900 text-white p-6 sm:p-7 flex flex-col justify-between gap-5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-blue-400" />
