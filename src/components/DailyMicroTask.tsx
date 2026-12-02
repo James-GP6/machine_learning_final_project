@@ -6,6 +6,7 @@ import {
   parseDailyTaskAIResponse,
   recommendDailyMicroTask,
 } from "../utils/dailyTaskHelpers";
+import { fetchWithFirebaseAuth } from "../firebaseApi";
 
 interface DailyMicroTaskProps {
   weeklyBlocks: WeeklyBlock[];
@@ -86,7 +87,7 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
     setIsSending(true);
     setRequestError(null);
     try {
-      const res = await fetch("/api/ai/daily-task", {
+      const res = await fetchWithFirebaseAuth("/api/ai/daily-task", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userMessage: userReply, currentTask: task }),

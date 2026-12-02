@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Check, Copy, ExternalLink, Save, Send, Sparkles } from "lucide-react";
 import { ChatMessage, TaskItem } from "../types";
 import { buildExternalAIPrompt } from "../utils/scheduleHelpers";
+import { fetchWithFirebaseAuth } from "../firebaseApi";
 
 interface AcademicAIStudioProps {
   tasks: TaskItem[];
@@ -125,7 +126,7 @@ export const AcademicAIStudio: React.FC<AcademicAIStudioProps> = ({
     setChatError(null);
 
     try {
-      const res = await fetch("/api/ai/study-assist", {
+      const res = await fetchWithFirebaseAuth("/api/ai/study-assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

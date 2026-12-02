@@ -79,8 +79,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         importance,
         isSudden,
         notes: notes.trim(),
-        subSteps: editingTask?.subSteps,
-        externalAINotes: editingTask?.externalAINotes,
+        subSteps: editingTask?.subSteps ?? [],
+        externalAINotes: editingTask?.externalAINotes ?? "",
       },
       triggerReplan
     );
