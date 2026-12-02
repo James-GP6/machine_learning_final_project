@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WeeklyBlock } from "../types";
 import {
+  DailyMicroTask,
+  parseDailyTaskAIResponse,
   recommendDailyMicroTask,
-  respondToDailyTask,
 } from "./dailyTaskHelpers";
 
 const block = (
@@ -45,96 +46,68 @@ test("avoids inferring weather and indoor/outdoor ratio when locations are unkno
   assert.match(task.reason, /不足以判斷/);
 });
 
-test("changes the task to an indoor alternative when the user reports rain", () => {
-  const alternative = respondToDailyTask("外面下雨了，可以換個任務嗎？", {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor",
-  });
+const currentTask: DailyMicroTask = {
+  title: "到戶外散步 15 分鐘",
+  durationMinutes: 15,
+  reason: "室內行程較多",
+  setting: "outdoor",
+};
 
-  assert.ok(alternative.task);
-  assert.equal(alternative.task.setting, "indoor");
-  assert.match(alternative.task.title, /室內/);
-  assert.match(alternative.reply, /沒有即時天氣/);
+test("keeps the current task when Gemini says the reply does not warrant a change", () => {
+  const response = parseDailyTaskAIResponse(
+    {
+      shouldChange: false,
+      task: {
+        title: "這個內容應該被忽略",
+        durationMinutes: 1,
+        reason: "not used",
+        setting: "indoor",
+      },
+      reply: "我還不確定你想調整什麼，可以多告訴我一些情況嗎？",
+    },
+    currentTask
+  );
+
+  assert.equal(response.shouldChange, false);
+  assert.deepEqual(response.task, currentTask);
 });
 
-test("offers a shorter task when the user says they are tired", () => {
-  const alternative = respondToDailyTask("今天有點累", {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor",
-  });
+test("accepts a personalized Gemini task adjustment", () => {
+  const response = parseDailyTaskAIResponse(
+    {
+      shouldChange: true,
+      task: {
+        title: "在室內跟著影片做 8 分鐘低衝擊伸展",
+        durationMinutes: 8,
+        reason: "依照使用者提到下雨且不想淋濕，提供室內且較短的活動。",
+        setting: "indoor",
+      },
+      reply: "下雨天就不必出門，我幫你改成室內低衝擊伸展。",
+    },
+    currentTask
+  );
 
-  assert.ok(alternative.task);
-  assert.equal(alternative.task.durationMinutes, 3);
-  assert.match(alternative.task.title, /深呼吸/);
+  assert.equal(response.shouldChange, true);
+  assert.equal(response.task.durationMinutes, 8);
+  assert.match(response.task.title, /低衝擊伸展/);
 });
 
-test("keeps the current task for an acknowledgement or unrelated reply", () => {
-  const currentTask = {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor" as const,
-  };
-
-  for (const message of ["好的，謝謝", "今天想聽音樂"]) {
-    const response = respondToDailyTask(message, currentTask);
-    assert.equal(response.task, null);
-    assert.match(response.reply, /保留/);
-  }
-});
-
-test("does not mistake negated weather or fatigue statements for a reason to change", () => {
-  const currentTask = {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor" as const,
-  };
-
-  for (const message of ["今天沒有下雨", "我不累，謝謝"]) {
-    const response = respondToDailyTask(message, currentTask);
-    assert.equal(response.task, null);
-  }
-});
-
-test("does not replace an indoor task just because the user reports rain", () => {
-  const response = respondToDailyTask("外面下雨了", {
-    title: "室內伸展並補充水分 10 分鐘",
-    durationMinutes: 10,
-    reason: "室外行程較多",
-    setting: "indoor",
-  });
-
-  assert.equal(response.task, null);
-  assert.match(response.reply, /先保留/);
-});
-
-test("maps time and mobility constraints to matching tasks", () => {
-  const currentTask = {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor" as const,
-  };
-  const shortOnTime = respondToDailyTask("我只有幾分鐘", currentTask);
-  const mobility = respondToDailyTask("我膝蓋痛，不能走路", currentTask);
-
-  assert.equal(shortOnTime.task?.durationMinutes, 2);
-  assert.match(shortOnTime.task?.title ?? "", /伸展/);
-  assert.match(mobility.task?.title ?? "", /坐姿/);
-});
-
-test("replaces the task only when the user explicitly asks for a change", () => {
-  const response = respondToDailyTask("我想換一個任務", {
-    title: "到戶外散步 15 分鐘",
-    durationMinutes: 15,
-    reason: "室內行程較多",
-    setting: "outdoor",
-  });
-
-  assert.equal(response.task?.title, "整理桌面或背包 5 分鐘");
+test("rejects malformed or out-of-range Gemini task suggestions", () => {
+  assert.throws(
+    () =>
+      parseDailyTaskAIResponse(
+        {
+          shouldChange: true,
+          task: {
+            title: "超長任務",
+            durationMinutes: 120,
+            reason: "不符合每日微任務時長",
+            setting: "indoor",
+          },
+          reply: "我幫你調整了。",
+        },
+        currentTask
+      ),
+    /格式不正確/
+  );
 });

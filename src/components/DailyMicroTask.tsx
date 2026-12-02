@@ -1,10 +1,10 @@
 import React, { useState } from "react";
-import { Check, CloudRain, Leaf, Send, Sparkles } from "lucide-react";
+import { Check, CloudRain, Leaf, LoaderCircle, Send, Sparkles } from "lucide-react";
 import { WeeklyBlock } from "../types";
 import {
   DailyMicroTask as DailyMicroTaskData,
+  parseDailyTaskAIResponse,
   recommendDailyMicroTask,
-  respondToDailyTask,
 } from "../utils/dailyTaskHelpers";
 
 interface DailyMicroTaskProps {
@@ -64,6 +64,8 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
   );
   const [input, setInput] = useState("");
   const [completed, setCompleted] = useState(initialState.completed);
+  const [isSending, setIsSending] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
 
   React.useEffect(() => {
     localStorage.setItem(
@@ -77,20 +79,46 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
     );
   }, [task, conversation, completed]);
 
-  const handleReply = (text: string) => {
+  const handleReply = async (text: string) => {
     const userReply = text.trim();
-    if (!userReply) return;
-    const response = respondToDailyTask(userReply, task);
-    if (response.task) {
-      setTask(response.task);
-      setCompleted(false);
+    if (!userReply || isSending) return;
+
+    setIsSending(true);
+    setRequestError(null);
+    try {
+      const res = await fetch("/api/ai/daily-task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userMessage: userReply, currentTask: task }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        shouldChange?: boolean;
+        task?: unknown;
+        reply?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || "Gemini 暫時無法分析，請稍後重試。");
+      }
+
+      const response = parseDailyTaskAIResponse(data, task);
+      if (response.shouldChange) {
+        setTask(response.task);
+        setCompleted(false);
+      }
+      setConversation((messages) => [
+        ...messages,
+        { role: "user", text: userReply },
+        { role: "assistant", text: response.reply },
+      ]);
+      setInput("");
+    } catch (error) {
+      setRequestError(
+        error instanceof Error ? error.message : "Gemini 分析失敗，請稍後重試。"
+      );
+    } finally {
+      setIsSending(false);
     }
-    setConversation((messages) => [
-      ...messages,
-      { role: "user", text: userReply },
-      { role: "assistant", text: response.reply },
-    ]);
-    setInput("");
   };
 
   return (
@@ -125,6 +153,14 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
         </div>
 
         <div className="mt-4 border-t border-slate-100 pt-3">
+          {requestError && (
+            <div
+              role="alert"
+              className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {requestError}
+            </div>
+          )}
           {conversation.length > 0 && (
             <div className="mb-3 space-y-2" aria-live="polite">
               {conversation.map((message, index) => (
@@ -139,6 +175,15 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
                   {message.text}
                 </div>
               ))}
+            </div>
+          )}
+          {isSending && (
+            <div
+              className="mb-3 flex items-center gap-2 text-xs text-slate-500"
+              aria-live="polite"
+            >
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin text-emerald-600" />
+              Gemini 正在理解你的情況並調整任務...
             </div>
           )}
           <form
@@ -156,21 +201,23 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
               type="text"
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="下雨、不方便外出，或想換個任務？告訴我原因..."
+              maxLength={1000}
+              disabled={isSending}
+              placeholder="描述你的情況、限制或偏好，Gemini 會依內容調整..."
               className="min-w-0 flex-1 px-3.5 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
             />
             <button
               type="submit"
-              disabled={!input.trim()}
+              disabled={isSending || !input.trim()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-lg whitespace-nowrap"
             >
               <Send className="w-3.5 h-3.5" />
-              回覆換任務
+              {isSending ? "分析中..." : "請 Gemini 調整"}
             </button>
           </form>
           <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-400">
             <CloudRain className="w-3 h-3" />
-            不會取得即時天氣；任務會依你提供的情況調整。
+            回覆會送至 Gemini 分析；不會取得即時天氣，請避免輸入個人敏感資訊。
           </div>
         </div>
       </div>
