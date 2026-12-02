@@ -3,8 +3,8 @@ import { Check, CloudRain, Leaf, Send, Sparkles } from "lucide-react";
 import { WeeklyBlock } from "../types";
 import {
   DailyMicroTask as DailyMicroTaskData,
-  getAlternativeDailyTask,
   recommendDailyMicroTask,
+  respondToDailyTask,
 } from "../utils/dailyTaskHelpers";
 
 interface DailyMicroTaskProps {
@@ -80,13 +80,15 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
   const handleReply = (text: string) => {
     const userReply = text.trim();
     if (!userReply) return;
-    const alternative = getAlternativeDailyTask(userReply);
-    setTask(alternative.task);
-    setCompleted(false);
+    const response = respondToDailyTask(userReply, task);
+    if (response.task) {
+      setTask(response.task);
+      setCompleted(false);
+    }
     setConversation((messages) => [
       ...messages,
       { role: "user", text: userReply },
-      { role: "assistant", text: alternative.reply },
+      { role: "assistant", text: response.reply },
     ]);
     setInput("");
   };
