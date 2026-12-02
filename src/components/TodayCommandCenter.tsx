@@ -21,6 +21,7 @@ import {
   getDayCombinedTimeline,
   getJsDayToMondayIndex,
 } from "../utils/scheduleHelpers";
+import { DailyMicroTask } from "./DailyMicroTask";
 
 interface TodayCommandCenterProps {
   weeklyBlocks: WeeklyBlock[];
@@ -225,6 +226,8 @@ export const TodayCommandCenter: React.FC<TodayCommandCenterProps> = ({
           </div>
         </div>
       </section>
+
+      <DailyMicroTask weeklyBlocks={weeklyBlocks} dayOfWeek={todayIdx} />
 
       {scheduleError && (
         <div className="p-4 rounded-xl border border-red-200 bg-red-50 text-sm text-red-800 flex items-center justify-between gap-4">
