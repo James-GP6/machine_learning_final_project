@@ -1,8 +1,10 @@
-import express from "express";
+import express, { type RequestHandler } from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import { applicationDefault, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { createServer as createViteServer } from "vite";
 
 dotenv.config();
@@ -11,6 +13,68 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
+const firebaseProjectId = process.env.FIREBASE_PROJECT_ID?.trim();
+const firebaseAdminApp = firebaseProjectId
+  ? initializeApp(
+      {
+        credential: applicationDefault(),
+        projectId: firebaseProjectId,
+      },
+      "campusflow-admin"
+    )
+  : null;
+
+const invalidFirebaseTokenCodes = new Set([
+  "auth/argument-error",
+  "auth/id-token-expired",
+  "auth/id-token-revoked",
+  "auth/invalid-id-token",
+  "auth/user-disabled",
+  "auth/user-not-found",
+]);
+
+const requireFirebaseIdToken: RequestHandler = async (req, res, next) => {
+  if (!firebaseAdminApp) {
+    return res.status(503).json({
+      error: "Firebase Authentication 尚未設定，私有 API 目前無法使用。",
+    });
+  }
+
+  const authorization = req.header("authorization")?.trim() ?? "";
+  const [scheme, token, ...extraParts] = authorization.split(/\s+/);
+  if (
+    scheme?.toLowerCase() !== "bearer" ||
+    !token ||
+    extraParts.length > 0
+  ) {
+    return res.status(401).json({ error: "請先登入 Google 帳戶。" });
+  }
+
+  try {
+    const decodedToken = await getAuth(firebaseAdminApp).verifyIdToken(
+      token,
+      true
+    );
+    res.locals.firebaseUser = { uid: decodedToken.uid };
+    return next();
+  } catch (error) {
+    const code =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : "";
+    if (invalidFirebaseTokenCodes.has(code)) {
+      return res.status(401).json({ error: "登入已失效，請重新登入。" });
+    }
+
+    console.error("Firebase ID token verification failed.", error);
+    return res.status(503).json({
+      error: "目前無法驗證登入狀態，請稍後重試。",
+    });
+  }
+};
 
 function getAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -84,6 +148,8 @@ async function startServer() {
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
+
+  app.use("/api", requireFirebaseIdToken);
 
   app.post("/api/ai/schedule", async (req, res) => {
     try {

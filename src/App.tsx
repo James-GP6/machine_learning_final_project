@@ -1,4 +1,11 @@
-import { useEffect, useState } from "react";
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from "firebase/auth";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Menu, Plus, Sparkles } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -26,6 +33,18 @@ import { FocusCalibration } from "./components/FocusCalibration";
 import { AcademicAIStudio } from "./components/AcademicAIStudio";
 import { TaskModal } from "./components/TaskModal";
 import { FocusLogModal } from "./components/FocusLogModal";
+import { AccountControls } from "./components/AccountControls";
+import { ImportLocalDataDialog } from "./components/ImportLocalDataDialog";
+import { firebaseAuth, firebaseConfigured } from "./firebase";
+import {
+  AccountData,
+  EMPTY_ANALYSIS,
+  loadAccountData,
+  saveAccountData,
+  serializeAccountData,
+  subscribeToAccountData,
+} from "./firebaseData";
+import { fetchWithFirebaseAuth } from "./firebaseApi";
 
 const STORAGE_KEYS = {
   weekly: "campusflow_weekly_v1",
@@ -44,6 +63,22 @@ function loadState<T>(key: string, fallback: T): T {
   }
 }
 
+function loadLocalAccountData(): AccountData {
+  return {
+    weeklyBlocks: loadState(STORAGE_KEYS.weekly, INITIAL_WEEKLY_BLOCKS),
+    tasks: loadState(STORAGE_KEYS.tasks, INITIAL_TASKS),
+    focusLogs: loadState(STORAGE_KEYS.logs, INITIAL_FOCUS_LOGS),
+    analysis: loadState(STORAGE_KEYS.analysis, INITIAL_SCHEDULE_ANALYSIS),
+  };
+}
+
+type AccountSyncStatus =
+  | "local"
+  | "loading"
+  | "needs-import"
+  | "synced"
+  | "error";
+
 const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
   today: { title: "今日指揮台", subtitle: "空檔排程 · 專注計時 · 突發事件吸納" },
   timetable: { title: "每週課表與空檔", subtitle: "固定課程與 AI 學習時段配置" },
@@ -55,19 +90,34 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>("today");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [initialLocalData] = useState(loadLocalAccountData);
 
   const [weeklyBlocks, setWeeklyBlocks] = useState<WeeklyBlock[]>(() =>
-    loadState(STORAGE_KEYS.weekly, INITIAL_WEEKLY_BLOCKS)
+    initialLocalData.weeklyBlocks
   );
   const [tasks, setTasks] = useState<TaskItem[]>(() =>
-    loadState(STORAGE_KEYS.tasks, INITIAL_TASKS)
+    initialLocalData.tasks
   );
   const [focusLogs, setFocusLogs] = useState<FocusLog[]>(() =>
-    loadState(STORAGE_KEYS.logs, INITIAL_FOCUS_LOGS)
+    initialLocalData.focusLogs
   );
   const [analysis, setAnalysis] = useState<ScheduleAnalysis>(() =>
-    loadState(STORAGE_KEYS.analysis, INITIAL_SCHEDULE_ANALYSIS)
+    initialLocalData.analysis
   );
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(firebaseConfigured);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<AccountSyncStatus>(
+    firebaseConfigured ? "loading" : "local"
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [cloudLoadVersion, setCloudLoadVersion] = useState(0);
+  const localBackupRef = useRef<AccountData>(initialLocalData);
+  const cloudActiveRef = useRef(false);
+  const cloudDataJsonRef = useRef<string | null>(null);
+  const cloudWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const [isScheduling, setIsScheduling] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -92,22 +142,220 @@ export default function App() {
   // AI Studio task link
   const [studioTaskId, setStudioTaskId] = useState<string | null>(INITIAL_TASKS[1]?.id || null);
 
-  // Persist changes
+  const currentAccountData = useMemo<AccountData>(
+    () => ({ weeklyBlocks, tasks, focusLogs, analysis }),
+    [analysis, focusLogs, tasks, weeklyBlocks]
+  );
+
   useEffect(() => {
+    if (!firebaseAuth) {
+      setAuthLoading(false);
+      setSyncStatus("local");
+      return;
+    }
+
+    return onAuthStateChanged(
+      firebaseAuth,
+      (user) => {
+        cloudActiveRef.current = false;
+        cloudDataJsonRef.current = null;
+        setAuthUser(user);
+        setAuthLoading(false);
+        setAuthError(null);
+        setSyncError(null);
+
+        if (user) {
+          setSyncStatus("loading");
+        } else {
+          setSyncStatus("local");
+          setImportDialogOpen(false);
+          const localData = localBackupRef.current;
+          setWeeklyBlocks(localData.weeklyBlocks);
+          setTasks(localData.tasks);
+          setFocusLogs(localData.focusLogs);
+          setAnalysis(localData.analysis);
+        }
+      },
+      (error) => {
+        console.error("Firebase Authentication state listener failed.", error);
+        setAuthLoading(false);
+        setAuthError("無法確認登入狀態，請重新載入頁面。");
+        setSyncStatus("error");
+      }
+    );
+  }, []);
+
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid) return;
+
+    let active = true;
+    cloudActiveRef.current = false;
+    setSyncStatus("loading");
+
+    void loadAccountData(uid)
+      .then((cloudData) => {
+        if (!active) return;
+        if (!cloudData) {
+          cloudDataJsonRef.current = null;
+          setSyncStatus("needs-import");
+          setImportDialogOpen(true);
+          return;
+        }
+
+        cloudActiveRef.current = true;
+        cloudDataJsonRef.current = serializeAccountData(cloudData);
+        setWeeklyBlocks(cloudData.weeklyBlocks);
+        setTasks(cloudData.tasks);
+        setFocusLogs(cloudData.focusLogs);
+        setAnalysis(cloudData.analysis);
+        setSyncStatus("synced");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        console.error("Failed to load Firebase account data.", error);
+        setSyncError("無法載入雲端資料。請檢查 Firebase 設定與網路後重試。");
+        setSyncStatus("error");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authUser?.uid, cloudLoadVersion]);
+
+  useEffect(() => {
+    const uid = authUser?.uid;
+    if (!uid || !cloudActiveRef.current) return;
+
+    return subscribeToAccountData(
+      uid,
+      (cloudData) => {
+        const cloudJson = serializeAccountData(cloudData);
+        if (cloudJson === cloudDataJsonRef.current) return;
+
+        cloudDataJsonRef.current = cloudJson;
+        setWeeklyBlocks(cloudData.weeklyBlocks);
+        setTasks(cloudData.tasks);
+        setFocusLogs(cloudData.focusLogs);
+        setAnalysis(cloudData.analysis);
+        setSyncError(null);
+        setSyncStatus("synced");
+      },
+      (error) => {
+        console.error("Firebase account data listener failed.", error);
+        setSyncError("雲端同步中斷。請重試或稍後重新載入。");
+        setSyncStatus("error");
+      }
+    );
+  }, [authUser?.uid, syncStatus]);
+
+  useEffect(() => {
+    if (authLoading || cloudActiveRef.current) return;
+    localBackupRef.current = currentAccountData;
     localStorage.setItem(STORAGE_KEYS.weekly, JSON.stringify(weeklyBlocks));
-  }, [weeklyBlocks]);
-
-  useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
-  }, [tasks]);
-
-  useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.logs, JSON.stringify(focusLogs));
-  }, [focusLogs]);
+    localStorage.setItem(STORAGE_KEYS.analysis, JSON.stringify(analysis));
+  }, [
+    analysis,
+    authLoading,
+    currentAccountData,
+    focusLogs,
+    tasks,
+    weeklyBlocks,
+  ]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.analysis, JSON.stringify(analysis));
-  }, [analysis]);
+    const uid = authUser?.uid;
+    if (!uid || !cloudActiveRef.current || syncStatus === "error") return;
+
+    const data = currentAccountData;
+    const dataJson = serializeAccountData(data);
+    if (dataJson === cloudDataJsonRef.current) return;
+
+    const timeoutId = window.setTimeout(() => {
+      const save = cloudWriteQueueRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (!cloudActiveRef.current) return;
+          await saveAccountData(uid, data);
+          cloudDataJsonRef.current = dataJson;
+          setSyncError(null);
+          setSyncStatus("synced");
+        });
+      cloudWriteQueueRef.current = save;
+      void save.catch((error: unknown) => {
+        console.error("Failed to sync Firebase account data.", error);
+        setSyncError("雲端同步失敗。請重試或稍後重新載入。");
+        setSyncStatus("error");
+      });
+    }, 300);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    analysis,
+    authUser?.uid,
+    currentAccountData,
+    focusLogs,
+    syncStatus,
+    tasks,
+    weeklyBlocks,
+  ]);
+
+  const handleGoogleSignIn = async () => {
+    if (!firebaseAuth) return;
+    setAuthError(null);
+    try {
+      await signInWithPopup(firebaseAuth, new GoogleAuthProvider());
+    } catch (error) {
+      console.error("Google sign-in failed.", error);
+      setAuthError("Google 登入失敗，請確認 Firebase OAuth 設定後重試。");
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!firebaseAuth) return;
+    try {
+      await signOut(firebaseAuth);
+    } catch (error) {
+      console.error("Firebase sign-out failed.", error);
+      setAuthError("登出失敗，請重試。");
+    }
+  };
+
+  const handleImportLocalData = async () => {
+    if (!authUser) return;
+    setIsImporting(true);
+    setSyncError(null);
+    try {
+      await saveAccountData(authUser.uid, currentAccountData);
+      cloudDataJsonRef.current = serializeAccountData(currentAccountData);
+      cloudActiveRef.current = true;
+      setSyncStatus("synced");
+      setImportDialogOpen(false);
+    } catch (error) {
+      console.error("Failed to import local account data.", error);
+      setSyncError("匯入失敗，請檢查 Firestore 設定與網路後重試。");
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleRetrySync = () => {
+    setSyncError(null);
+    if (cloudActiveRef.current) {
+      setSyncStatus("synced");
+    } else {
+      setSyncStatus("loading");
+      setCloudLoadVersion((version) => version + 1);
+    }
+  };
+
+  const handleCancelImport = () => {
+    setImportDialogOpen(false);
+    setSyncError(null);
+    setSyncStatus("local");
+  };
 
   // Timer tick
   useEffect(() => {
@@ -137,7 +385,7 @@ export default function App() {
     ).padStart(2, "0")}`;
 
     try {
-      const res = await fetch("/api/ai/schedule", {
+      const res = await fetchWithFirebaseAuth("/api/ai/schedule", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -202,7 +450,7 @@ export default function App() {
     if (!task) return;
     setBreakingTaskId(taskId);
     try {
-      const res = await fetch("/api/ai/breakdown", {
+      const res = await fetchWithFirebaseAuth("/api/ai/breakdown", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ task }),
@@ -337,6 +585,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <AccountControls
+              configured={firebaseConfigured}
+              authLoading={authLoading}
+              user={authUser}
+              syncStatus={syncStatus}
+              error={authError || syncError}
+              onSignIn={handleGoogleSignIn}
+              onSignOut={handleSignOut}
+              onImport={() => setImportDialogOpen(true)}
+              onRetry={handleRetrySync}
+            />
             <button
               onClick={() => runAISchedule("initial")}
               disabled={isScheduling}
@@ -501,6 +760,21 @@ export default function App() {
           </AnimatePresence>
         </main>
       </div>
+
+      {importDialogOpen && authUser ? (
+        <ImportLocalDataDialog
+          taskCount={tasks.length}
+          weeklyBlockCount={weeklyBlocks.length}
+          focusLogCount={focusLogs.length}
+          taskTitles={tasks.slice(0, 4).map((task) => task.title)}
+          weeklyBlockTitles={weeklyBlocks.slice(0, 4).map((block) => block.title)}
+          focusLogTitles={focusLogs.slice(0, 4).map((log) => log.taskTitle)}
+          importing={isImporting}
+          error={syncError}
+          onConfirm={handleImportLocalData}
+          onCancel={handleCancelImport}
+        />
+      ) : null}
 
       <TaskModal
         isOpen={taskModalOpen}

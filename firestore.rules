@@ -1,0 +1,34 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ownsUserData(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function validItemsDocument() {
+      return request.resource.data.keys().hasOnly(['items', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['items', 'updatedAt'])
+        && request.resource.data.items is list
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    function validAnalysisDocument() {
+      return request.resource.data.keys().hasOnly(['value', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['value', 'updatedAt'])
+        && request.resource.data.value is map
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /users/{uid}/appData/{documentId} {
+      allow read: if ownsUserData(uid)
+        && documentId in ['weekly', 'tasks', 'logs', 'analysis'];
+      allow create, update: if ownsUserData(uid)
+        && (
+          (documentId in ['weekly', 'tasks', 'logs'] && validItemsDocument())
+          || (documentId == 'analysis' && validAnalysisDocument())
+        );
+      allow delete: if false;
+    }
+  }
+}
