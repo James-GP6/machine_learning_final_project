@@ -35,7 +35,7 @@ const NAV_ITEMS: Array<{
   { id: "timetable", label: "每週課表與空檔", sublabel: "課程與空檔", icon: CalendarDays },
   { id: "tasks", label: "任務與突發事件", sublabel: "難度與分級", icon: CheckSquare },
   { id: "calibration", label: "狀態紀錄與校準", sublabel: "節律與耗時", icon: Gauge },
-  { id: "ai_studio", label: "課業 AI 協作", sublabel: "報告與解題", icon: Sparkles },
+  { id: "ai_studio", label: "AI 問答", sublabel: "報告與解題", icon: Sparkles },
 ];
 
 function formatTimerClock(sec: number): string {

@@ -186,47 +186,6 @@ export function computeEstimationRatio(logs: FocusLog[]): number | null {
   return Number((sumAct / sumEst).toFixed(2));
 }
 
-export function buildExternalAIPrompt(
-  provider: "claude" | "chatgpt",
-  task: TaskItem | null,
-  customTopic: string,
-  goal: "paper" | "concept" | "code" | "outline"
-): string {
-  const subject = task ? `《${task.course}》— ${task.title}` : customTopic || "大學期中報告 / 課業學習";
-  const details = task
-    ? `主觀難度：${task.difficulty}/5 ｜ 預估時間：${task.estimatedMinutes} 分鐘 ｜ 截止日期：${task.deadline.replace("T", " ")}\n補充筆記：${task.notes || "無"}`
-    : `自訂討論主題：${customTopic || "尚未填寫具體題目"}`;
-
-  const goalText: Record<string, string> = {
-    paper: "請協助發想 3 個具學術原創性與可執行性的期中/期末報告主題切入點，並比較各自的資料蒐集難度與論述架構。",
-    concept: "請扮演耐心的教學助教，用直覺比喻加上具體範例講解核心觀念，並出 2 題自我檢核問題讓我確認是否真的理解。",
-    code: "請幫我分析這個實作任務的系統架構、常見邊界條件（Edge Cases）以及分階段測試策略，不要一次貼出完整答案，請引導我思考。",
-    outline: "請為這份作業設計一份詳細的章節大綱與參考文獻檢索關鍵字（中英文各 3 組），讓我可以直接開始動筆。",
-  };
-
-  if (provider === "claude") {
-    return `<role>你是一位擅長深度學術寫作、批判性思考與結構化分析的大學課業導師。</role>
-<assignment>
-任務/課程：${subject}
-${details}
-</assignment>
-<request>
-${goalText[goal]}
-請使用條理分明的繁體中文回覆，先給核心結構，再展開具體建議。
-</request>`;
-  }
-
-  return `你現在是我的專屬大學課業與解題導師，請用繁體中文協助我完成以下學習任務：
-
-【課程與任務】${subject}
-${details}
-
-【我的需求】
-${goalText[goal]}
-
-請先給我看得懂的步驟化切入建議，最後給我一個「現在馬上能做完的 15 分鐘起手式」。`;
-}
-
 export function getDayCombinedTimeline(
   dayOfWeek: number,
   weeklyBlocks: WeeklyBlock[],

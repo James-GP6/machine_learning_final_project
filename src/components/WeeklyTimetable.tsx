@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Plus, Sparkles, Trash2, X } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { AIScheduledBlock, ScheduleCategory, WeeklyBlock } from "../types";
 import {
   DAY_LABELS,
@@ -12,20 +12,16 @@ import {
 interface WeeklyTimetableProps {
   weeklyBlocks: WeeklyBlock[];
   aiBlocks: AIScheduledBlock[];
-  isScheduling: boolean;
   onAddBlock: (block: Omit<WeeklyBlock, "id">) => void;
   onDeleteBlock: (id: string) => void;
-  onRunAISchedule: (mode: "initial" | "replan") => void;
   onSelectAIBlock: (taskId: string) => void;
 }
 
 export const WeeklyTimetable: React.FC<WeeklyTimetableProps> = ({
   weeklyBlocks,
   aiBlocks,
-  isScheduling,
   onAddBlock,
   onDeleteBlock,
-  onRunAISchedule,
   onSelectAIBlock,
 }) => {
   const todayIdx = getJsDayToMondayIndex();
@@ -122,14 +118,7 @@ export const WeeklyTimetable: React.FC<WeeklyTimetableProps> = ({
             <Plus className="w-3.5 h-3.5" />
             新增行程
           </button>
-          <button
-            onClick={() => onRunAISchedule("initial")}
-            disabled={isScheduling}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {isScheduling ? "AI 排程中..." : "AI 重算空檔配置"}
-          </button>
+
         </div>
       </div>
 
