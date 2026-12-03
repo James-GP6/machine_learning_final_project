@@ -12,7 +12,12 @@ import {
   Square,
   Zap,
 } from "lucide-react";
-import { ScheduleAnalysis, TaskItem, WeeklyBlock } from "../types";
+import {
+  AIScheduledBlock,
+  ScheduleAnalysis,
+  TaskItem,
+  WeeklyBlock,
+} from "../types";
 import {
   DAY_LABELS,
   computeWeeklyFreeSlots,
@@ -22,6 +27,7 @@ import {
   getJsDayToMondayIndex,
 } from "../utils/scheduleHelpers";
 import { DailyMicroTask } from "./DailyMicroTask";
+import { ScheduleAdjustmentChat } from "./ScheduleAdjustmentChat";
 
 interface TodayCommandCenterProps {
   weeklyBlocks: WeeklyBlock[];
@@ -36,6 +42,7 @@ interface TodayCommandCenterProps {
   onToggleTimerPause: () => void;
   onStopAndLogTimer: () => void;
   onRunAISchedule: (mode: "initial" | "replan", suddenContext?: string) => void;
+  onApplyScheduledBlocks: (blocks: AIScheduledBlock[]) => void;
   onOpenSuddenModal: () => void;
   onOpenManualLog: (taskId?: string) => void;
   onOpenAIStudio: (taskId: string) => void;
@@ -62,6 +69,7 @@ export const TodayCommandCenter: React.FC<TodayCommandCenterProps> = ({
   onToggleTimerPause,
   onStopAndLogTimer,
   onRunAISchedule,
+  onApplyScheduledBlocks,
   onOpenSuddenModal,
   onOpenManualLog,
   onOpenAIStudio,
@@ -382,6 +390,12 @@ export const TodayCommandCenter: React.FC<TodayCommandCenterProps> = ({
               </button>
             </form>
           </div>
+          <ScheduleAdjustmentChat
+            scheduledBlocks={analysis.scheduledBlocks}
+            weeklyBlocks={weeklyBlocks}
+            tasks={tasks}
+            onApply={onApplyScheduledBlocks}
+          />
         </div>
 
         {/* Right: Priority Queue + Anti-Doomscroll Guide */}
