@@ -114,7 +114,7 @@ const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
   timetable: { title: "每週課表與空檔", subtitle: "固定課程與 AI 學習時段配置" },
   tasks: { title: "任務與突發事件", subtitle: "難度初評 · 預估時間 · 重要性分級" },
   calibration: { title: "狀態紀錄與 AI 校準", subtitle: "實際耗時與生理節律學習曲線" },
-  ai_studio: { title: "課業 AI 協作中心", subtitle: "期中報告發想 · 觀念拆解 · Claude & ChatGPT 橋接" },
+  ai_studio: { title: "AI 問答", subtitle: "報告寫作 · 解題引導 · 考前複習" },
 };
 
 export default function App() {
@@ -177,7 +177,7 @@ export default function App() {
   const [timerStartedHour, setTimerStartedHour] = useState<number>(new Date().getHours());
 
   // AI Studio task link
-  const [studioTaskId, setStudioTaskId] = useState<string | null>(INITIAL_TASKS[1]?.id || null);
+  const [studioTaskId, setStudioTaskId] = useState<string | null>(null);
 
   const currentAccountData = useMemo<AccountData>(
     () => ({ weeklyBlocks, tasks, focusLogs, analysis }),
@@ -870,7 +870,7 @@ export default function App() {
               tasks={tasks}
               selectedTaskId={studioTaskId}
               onSelectTask={setStudioTaskId}
-            onSaveExternalNotes={(tid, note) =>
+            onSaveTaskNotes={(tid, note) =>
                 setTasks((prev) =>
                   prev.map((t) => (t.id === tid ? { ...t, externalAINotes: note } : t))
                 )
