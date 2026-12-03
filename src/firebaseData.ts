@@ -15,8 +15,60 @@ import {
   WeeklyBlock,
   AIScheduledBlock,
 } from "./types";
-import { firestore } from "./firebase";
+import { firebaseAuth, firestore } from "./firebase";
 import { normalizeTasksForFirestore } from "./utils/taskData";
+
+enum OperationType {
+  CREATE = "create",
+  UPDATE = "update",
+  DELETE = "delete",
+  LIST = "list",
+  GET = "get",
+  WRITE = "write",
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function handleFirestoreError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: firebaseAuth?.currentUser?.uid,
+      email: firebaseAuth?.currentUser?.email,
+      emailVerified: firebaseAuth?.currentUser?.emailVerified,
+      isAnonymous: firebaseAuth?.currentUser?.isAnonymous,
+      tenantId: firebaseAuth?.currentUser?.tenantId,
+      providerInfo:
+        firebaseAuth?.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
 
 export interface AccountData {
   weeklyBlocks: WeeklyBlock[];
@@ -88,8 +140,13 @@ function accountDataFromSnapshot(
 }
 
 export async function loadAccountData(uid: string): Promise<AccountData | null> {
-  const snapshot = await getDocs(getAccountDataCollection(uid));
-  return accountDataFromSnapshot(snapshot);
+  const path = `users/${uid}/appData`;
+  try {
+    const snapshot = await getDocs(getAccountDataCollection(uid));
+    return accountDataFromSnapshot(snapshot);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 export function subscribeToAccountData(
@@ -97,6 +154,7 @@ export function subscribeToAccountData(
   onData: (data: AccountData) => void,
   onError: (error: Error) => void
 ): Unsubscribe {
+  const path = `users/${uid}/appData`;
   return onSnapshot(
     getAccountDataCollection(uid),
     (snapshot) => {
@@ -107,7 +165,17 @@ export function subscribeToAccountData(
         analysis: EMPTY_ANALYSIS,
       });
     },
-    onError
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrappedError) {
+        onError(
+          wrappedError instanceof Error
+            ? wrappedError
+            : new Error(String(wrappedError))
+        );
+      }
+    }
   );
 }
 
@@ -118,25 +186,30 @@ export async function saveAccountData(
   if (!firestore) {
     throw new Error("Firebase Firestore 尚未設定。");
   }
-  const collectionRef = getAccountDataCollection(uid);
-  const batch = writeBatch(firestore);
-  batch.set(doc(collectionRef, "weekly"), {
-    items: data.weeklyBlocks,
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(collectionRef, "tasks"), {
-    items: normalizeTasksForFirestore(data.tasks),
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(collectionRef, "logs"), {
-    items: data.focusLogs,
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(collectionRef, "analysis"), {
-    value: data.analysis,
-    updatedAt: serverTimestamp(),
-  });
-  await batch.commit();
+  const path = `users/${uid}/appData`;
+  try {
+    const collectionRef = getAccountDataCollection(uid);
+    const batch = writeBatch(firestore);
+    batch.set(doc(collectionRef, "weekly"), {
+      items: data.weeklyBlocks,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(collectionRef, "tasks"), {
+      items: normalizeTasksForFirestore(data.tasks),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(collectionRef, "logs"), {
+      items: data.focusLogs,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(collectionRef, "analysis"), {
+      value: data.analysis,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 export function serializeAccountData(data: AccountData): string {

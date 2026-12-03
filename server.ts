@@ -4,7 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
-import { applicationDefault, initializeApp } from "firebase-admin/app";
+import { getApp, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import {
   type DailyMicroTask,
@@ -38,13 +38,14 @@ const PORT = Number(process.env.PORT || 3000);
 const firebaseProjectId =
   process.env.FIREBASE_PROJECT_ID?.trim() || readFallbackFirebaseProjectId();
 const firebaseAdminApp = firebaseProjectId
-  ? initializeApp(
-      {
-        credential: applicationDefault(),
-        projectId: firebaseProjectId,
-      },
-      "campusflow-admin"
-    )
+  ? getApps().some((app) => app.name === "campusflow-admin")
+    ? getApp("campusflow-admin")
+    : initializeApp(
+        {
+          projectId: firebaseProjectId,
+        },
+        "campusflow-admin"
+      )
   : null;
 
 const invalidFirebaseTokenCodes = new Set([
@@ -74,10 +75,7 @@ const requireFirebaseIdToken: RequestHandler = async (req, res, next) => {
   }
 
   try {
-    const decodedToken = await getAuth(firebaseAdminApp).verifyIdToken(
-      token,
-      true
-    );
+    const decodedToken = await getAuth(firebaseAdminApp).verifyIdToken(token);
     res.locals.firebaseUser = { uid: decodedToken.uid };
     return next();
   } catch (error) {
