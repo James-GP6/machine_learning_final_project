@@ -109,6 +109,30 @@ function loadTheme(): AppTheme {
   }
 }
 
+function formatFirestoreSyncError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: unknown };
+    if (typeof parsed.error === "string" && parsed.error.trim()) {
+      detail = parsed.error;
+    }
+  } catch {
+    // Use raw message when error is not JSON-serialized FirestoreErrorInfo
+  }
+
+  if (/quota exceeded/i.test(detail)) {
+    return "Firestore 免費方案今日讀寫配額已達上限，請於隔日配額重置後再試。";
+  }
+  if (/missing or insufficient permissions|permission-denied/i.test(detail)) {
+    return "雲端資料庫權限不足（permission-denied），請確認 Firestore 安全規則設定後重試。";
+  }
+  if (/offline|unavailable|network/i.test(detail)) {
+    return "無法連線至雲端資料庫，請檢查網路後重試。";
+  }
+  return fallback;
+}
+
 const VIEW_TITLES: Record<AppView, { title: string; subtitle: string }> = {
   today: { title: "今日指揮台", subtitle: "空檔排程 · 專注計時 · 突發事件吸納" },
   timetable: { title: "每週課表與空檔", subtitle: "固定課程與 AI 學習時段配置" },
@@ -251,7 +275,12 @@ export default function App() {
       .catch((error: unknown) => {
         if (!active) return;
         console.error("Failed to load Firebase account data.", error);
-        setSyncError("無法載入雲端資料。請檢查 Firebase 設定與網路後重試。");
+        setSyncError(
+          formatFirestoreSyncError(
+            error,
+            "無法載入雲端資料。請檢查 Firebase 設定與網路後重試。"
+          )
+        );
         setSyncStatus("error");
       });
 
@@ -280,7 +309,12 @@ export default function App() {
       },
       (error) => {
         console.error("Firebase account data listener failed.", error);
-        setSyncError("雲端同步中斷。請重試或稍後重新載入。");
+        setSyncError(
+          formatFirestoreSyncError(
+            error,
+            "雲端同步中斷。請重試或稍後重新載入。"
+          )
+        );
         setSyncStatus("error");
       }
     );
@@ -323,7 +357,12 @@ export default function App() {
       cloudWriteQueueRef.current = save;
       void save.catch((error: unknown) => {
         console.error("Failed to sync Firebase account data.", error);
-        setSyncError("雲端同步失敗。請重試或稍後重新載入。");
+        setSyncError(
+          formatFirestoreSyncError(
+            error,
+            "雲端同步失敗。請重試或稍後重新載入。"
+          )
+        );
         setSyncStatus("error");
       });
     }, 300);

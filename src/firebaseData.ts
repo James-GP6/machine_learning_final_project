@@ -1,11 +1,11 @@
 import {
   collection,
   doc,
-  getDocs,
+  getDoc,
   onSnapshot,
   serverTimestamp,
   writeBatch,
-  type QuerySnapshot,
+  type DocumentSnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
 import {
@@ -86,6 +86,9 @@ export const EMPTY_ANALYSIS: ScheduleAnalysis = {
   generatedAt: "",
 };
 
+const APP_DATA_DOC_IDS = ["weekly", "tasks", "logs", "analysis"] as const;
+type AppDataDocId = (typeof APP_DATA_DOC_IDS)[number];
+
 function getAccountDataCollection(uid: string) {
   if (!firestore) {
     throw new Error("Firebase Firestore 尚未設定。");
@@ -125,12 +128,14 @@ function readAnalysis(value: unknown): ScheduleAnalysis {
   };
 }
 
-function accountDataFromSnapshot(
-  snapshot: QuerySnapshot
+function accountDataFromDocMap(
+  documents: Map<AppDataDocId, Record<string, unknown> | undefined>
 ): AccountData | null {
-  if (snapshot.empty) return null;
+  const hasAnyDocument = APP_DATA_DOC_IDS.some(
+    (docId) => documents.get(docId) !== undefined
+  );
+  if (!hasAnyDocument) return null;
 
-  const documents = new Map(snapshot.docs.map((item) => [item.id, item.data()]));
   return {
     weeklyBlocks: readItems<WeeklyBlock>(documents.get("weekly")?.items),
     tasks: readItems<TaskItem>(documents.get("tasks")?.items),
@@ -139,13 +144,27 @@ function accountDataFromSnapshot(
   };
 }
 
+function accountDataFromSnapshots(
+  snapshots: readonly DocumentSnapshot[]
+): AccountData | null {
+  const documents = new Map<AppDataDocId, Record<string, unknown> | undefined>();
+  APP_DATA_DOC_IDS.forEach((docId, index) => {
+    const snap = snapshots[index];
+    documents.set(docId, snap?.exists() ? snap.data() : undefined);
+  });
+  return accountDataFromDocMap(documents);
+}
+
 export async function loadAccountData(uid: string): Promise<AccountData | null> {
+  const collectionRef = getAccountDataCollection(uid);
   const path = `users/${uid}/appData`;
   try {
-    const snapshot = await getDocs(getAccountDataCollection(uid));
-    return accountDataFromSnapshot(snapshot);
+    const snapshots = await Promise.all(
+      APP_DATA_DOC_IDS.map((docId) => getDoc(doc(collectionRef, docId)))
+    );
+    return accountDataFromSnapshots(snapshots);
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
@@ -154,29 +173,45 @@ export function subscribeToAccountData(
   onData: (data: AccountData) => void,
   onError: (error: Error) => void
 ): Unsubscribe {
-  const path = `users/${uid}/appData`;
-  return onSnapshot(
-    getAccountDataCollection(uid),
-    (snapshot) => {
-      onData(accountDataFromSnapshot(snapshot) ?? {
-        weeklyBlocks: [],
-        tasks: [],
-        focusLogs: [],
-        analysis: EMPTY_ANALYSIS,
-      });
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, path);
-      } catch (wrappedError) {
-        onError(
-          wrappedError instanceof Error
-            ? wrappedError
-            : new Error(String(wrappedError))
+  const collectionRef = getAccountDataCollection(uid);
+  const documents = new Map<AppDataDocId, Record<string, unknown> | undefined>();
+  const initialized = new Set<AppDataDocId>();
+
+  const unsubscribes = APP_DATA_DOC_IDS.map((docId) => {
+    const docPath = `users/${uid}/appData/${docId}`;
+    return onSnapshot(
+      doc(collectionRef, docId),
+      (snapshot) => {
+        documents.set(docId, snapshot.exists() ? snapshot.data() : undefined);
+        initialized.add(docId);
+        if (initialized.size < APP_DATA_DOC_IDS.length) return;
+
+        onData(
+          accountDataFromDocMap(documents) ?? {
+            weeklyBlocks: [],
+            tasks: [],
+            focusLogs: [],
+            analysis: EMPTY_ANALYSIS,
+          }
         );
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, docPath);
+        } catch (wrappedError) {
+          onError(
+            wrappedError instanceof Error
+              ? wrappedError
+              : new Error(String(wrappedError))
+          );
+        }
       }
-    }
-  );
+    );
+  });
+
+  return () => {
+    unsubscribes.forEach((unsubscribe) => unsubscribe());
+  };
 }
 
 export async function saveAccountData(
