@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Menu, Plus, Settings, Sparkles } from "lucide-react";
+import { AlertCircle, Menu, Plus, Settings, Sparkles, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   INITIAL_FOCUS_LOGS,
@@ -342,8 +342,11 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     if (!firebaseAuth) return;
     setAuthError(null);
+    const openedAt = Date.now();
     try {
-      await signInWithPopup(firebaseAuth, new GoogleAuthProvider());
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(firebaseAuth, provider);
     } catch (error) {
       const code =
         typeof error === "object" &&
@@ -353,18 +356,31 @@ export default function App() {
           ? error.code
           : "";
 
-      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        setAuthError(null);
+      if (code === "auth/cancelled-popup-request") {
+        return;
+      }
+      if (code === "auth/popup-closed-by-user") {
+        if (Date.now() - openedAt < 1500) {
+          setAuthError(
+            "登入視窗閃退或被自動關閉。請改用 Chrome / Safari 直接開啟網址，並確認瀏覽器未封鎖彈窗與第三方 Cookie。"
+          );
+        }
         return;
       }
 
       console.error("Google sign-in failed.", error);
       if (code === "auth/popup-blocked") {
-        setAuthError("瀏覽器封鎖了登入彈窗，請允許彈出視窗或改在新分頁開啟後重試。");
+        setAuthError("瀏覽器封鎖了登入彈窗，請允許彈出視窗或改用外部瀏覽器開啟後重試。");
       } else if (code === "auth/unauthorized-domain") {
-        setAuthError(`目前網域（${window.location.hostname}）尚未加入 Firebase 授權網域。`);
+        setAuthError(
+          `目前網域（${window.location.hostname}）尚未加入 Firebase 授權網域（Authentication → Settings → Authorized domains）。`
+        );
+      } else if (code === "auth/operation-not-allowed") {
+        setAuthError("Firebase Authentication 尚未啟用 Google 登入方式。");
       } else {
-        setAuthError("Google 登入失敗，請確認 Firebase OAuth 設定後重試。");
+        setAuthError(
+          `Google 登入失敗${code ? `（${code}）` : ""}，請確認 Firebase OAuth 設定後重試。`
+        );
       }
     }
   };
@@ -747,6 +763,31 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {(authError || syncError) && (
+          <div
+            role="alert"
+            className="bg-rose-50 border-b border-rose-200 px-4 sm:px-8 py-2.5 flex items-start justify-between gap-3 text-xs text-rose-800"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span className="leading-relaxed break-words">
+                {authError || syncError}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthError(null);
+                setSyncError(null);
+              }}
+              aria-label="關閉錯誤提示"
+              className="p-1 text-rose-600 hover:bg-rose-100 rounded-md shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1400px] w-full mx-auto">
           <AnimatePresence mode="wait">
