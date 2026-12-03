@@ -21,6 +21,7 @@ import {
   INITIAL_WEEKLY_BLOCKS,
 } from "./data/seedData";
 import {
+  AIScheduledBlock,
   AppView,
   FocusLog,
   ScheduleAnalysis,
@@ -751,6 +752,14 @@ export default function App() {
               onToggleTimerPause={() => setIsTimerRunning((r) => !r)}
               onStopAndLogTimer={handleStopAndLogTimer}
               onRunAISchedule={(mode, ctx) => runAISchedule(mode, ctx)}
+              onApplyScheduledBlocks={(scheduledBlocks) =>
+                setAnalysis((previous) => ({
+                  ...previous,
+                  summary: "已依你的需求微調時間規劃。",
+                  scheduledBlocks,
+                  generatedAt: new Date().toISOString(),
+                }))
+              }
               onOpenSuddenModal={() => {
                 setEditingTask(null);
                 setTaskModalSudden(true);
