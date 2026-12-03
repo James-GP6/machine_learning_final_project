@@ -345,8 +345,27 @@ export default function App() {
     try {
       await signInWithPopup(firebaseAuth, new GoogleAuthProvider());
     } catch (error) {
+      const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "string"
+          ? error.code
+          : "";
+
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        setAuthError(null);
+        return;
+      }
+
       console.error("Google sign-in failed.", error);
-      setAuthError("Google 登入失敗，請確認 Firebase OAuth 設定後重試。");
+      if (code === "auth/popup-blocked") {
+        setAuthError("瀏覽器封鎖了登入彈窗，請允許彈出視窗或改在新分頁開啟後重試。");
+      } else if (code === "auth/unauthorized-domain") {
+        setAuthError(`目前網域（${window.location.hostname}）尚未加入 Firebase 授權網域。`);
+      } else {
+        setAuthError("Google 登入失敗，請確認 Firebase OAuth 設定後重試。");
+      }
     }
   };
 
