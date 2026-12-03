@@ -6,7 +6,7 @@ import {
   parseDailyTaskAIResponse,
   recommendDailyMicroTask,
 } from "../utils/dailyTaskHelpers";
-import { fetchWithFirebaseAuth } from "../firebaseApi";
+import { postJsonWithFirebaseAuth } from "../firebaseApi";
 
 interface DailyMicroTaskProps {
   weeklyBlocks: WeeklyBlock[];
@@ -87,20 +87,15 @@ export const DailyMicroTask: React.FC<DailyMicroTaskProps> = ({
     setIsSending(true);
     setRequestError(null);
     try {
-      const res = await fetchWithFirebaseAuth("/api/ai/daily-task", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userMessage: userReply, currentTask: task }),
-      });
-      const data = (await res.json()) as {
-        error?: string;
+      const data = await postJsonWithFirebaseAuth<{
         shouldChange?: boolean;
         task?: unknown;
         reply?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || "Gemini 暫時無法分析，請稍後重試。");
-      }
+      }>(
+        "/api/ai/daily-task",
+        { userMessage: userReply, currentTask: task },
+        "Gemini 暫時無法分析，請稍後重試。"
+      );
 
       const response = parseDailyTaskAIResponse(data, task);
       if (response.shouldChange) {

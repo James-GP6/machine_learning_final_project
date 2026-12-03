@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Save, Send, Sparkles } from "lucide-react";
 import type { ChatMessage, TaskItem } from "../types";
-import { fetchWithFirebaseAuth } from "../firebaseApi";
+import { postJsonWithFirebaseAuth } from "../firebaseApi";
 
 interface AcademicAIStudioProps {
   tasks: TaskItem[];
@@ -143,10 +143,9 @@ function AcademicChat({ task, customTopic }: { task: TaskItem | null; customTopi
     setChatError(null);
 
     try {
-      const response = await fetchWithFirebaseAuth("/api/ai/study-assist", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJsonWithFirebaseAuth<{ reply: string }>(
+        "/api/ai/study-assist",
+        {
           task: task
             ? {
                 title: task.title,
@@ -161,10 +160,9 @@ function AcademicChat({ task, customTopic }: { task: TaskItem | null; customTopi
               : undefined,
           assistMode,
           messages: conversation.map(({ role, text }) => ({ role, text })),
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "無法取得 AI 回覆");
+        },
+        "無法取得 AI 回覆"
+      );
 
       setMessages([
         ...conversation,

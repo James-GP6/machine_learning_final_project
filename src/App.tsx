@@ -51,7 +51,7 @@ import {
   serializeAccountData,
   subscribeToAccountData,
 } from "./firebaseData";
-import { fetchWithFirebaseAuth } from "./firebaseApi";
+import { postJsonWithFirebaseAuth } from "./firebaseApi";
 import {
   TaskCompletionCelebration,
   TaskCompletionDifficulty,
@@ -500,10 +500,9 @@ export default function App() {
     ).padStart(2, "0")}`;
 
     try {
-      const res = await fetchWithFirebaseAuth("/api/ai/schedule", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJsonWithFirebaseAuth<ScheduleAnalysis>(
+        "/api/ai/schedule",
+        {
           weeklyBlocks: currentBlocks,
           tasks: currentTasks,
           focusLogs: currentLogs,
@@ -512,12 +511,9 @@ export default function App() {
           currentDayOfWeek: getJsDayToMondayIndex(now),
           currentTime,
           freeSlotsSummary,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "AI 排程請求失敗");
-      }
+        },
+        "AI 排程請求失敗"
+      );
       setAnalysis(data);
     } catch (err) {
       setScheduleError(err instanceof Error ? err.message : "AI 排程發生錯誤");
@@ -573,15 +569,9 @@ export default function App() {
     if (!task) return;
     setBreakingTaskId(taskId);
     try {
-      const res = await fetchWithFirebaseAuth("/api/ai/breakdown", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "拆解失敗");
-      }
+      const data = await postJsonWithFirebaseAuth<{
+        steps?: Array<{ title: string; minutes: number }>;
+      }>("/api/ai/breakdown", { task }, "拆解失敗");
       const steps = Array.isArray(data.steps)
         ? data.steps.map((s: { title: string; minutes: number }, idx: number) => ({
             id: `step-${Date.now()}-${idx}`,

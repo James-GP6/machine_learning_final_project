@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { LoaderCircle, Send, WandSparkles } from "lucide-react";
 import { AIScheduledBlock, TaskItem, WeeklyBlock } from "../types";
-import { fetchWithFirebaseAuth } from "../firebaseApi";
+import { postJsonWithFirebaseAuth } from "../firebaseApi";
 import { parseScheduleAdjustmentResponse } from "../utils/scheduleAdjustment";
 
 interface ScheduleAdjustmentChatProps {
@@ -35,10 +35,13 @@ export const ScheduleAdjustmentChat: React.FC<ScheduleAdjustmentChatProps> = ({
     setIsSending(true);
     setError(null);
     try {
-      const response = await fetchWithFirebaseAuth("/api/ai/adjust-schedule", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const data = await postJsonWithFirebaseAuth<{
+        shouldChange?: boolean;
+        scheduledBlocks?: unknown;
+        reply?: string;
+      }>(
+        "/api/ai/adjust-schedule",
+        {
           userMessage,
           history: messages.slice(-8),
           currentBlocks: scheduledBlocks,
@@ -48,17 +51,9 @@ export const ScheduleAdjustmentChat: React.FC<ScheduleAdjustmentChatProps> = ({
             title: task.title,
             status: task.status,
           })),
-        }),
-      });
-      const data = (await response.json()) as {
-        error?: string;
-        shouldChange?: boolean;
-        scheduledBlocks?: unknown;
-        reply?: string;
-      };
-      if (!response.ok) {
-        throw new Error(data.error || "Gemini 暫時無法調整排程，請稍後重試。");
-      }
+        },
+        "Gemini 暫時無法調整排程，請稍後重試。"
+      );
 
       const result = parseScheduleAdjustmentResponse(
         data,
