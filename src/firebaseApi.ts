@@ -43,16 +43,30 @@ export async function postJsonWithFirebaseAuth<T>(
     trimmed.startsWith("<html");
 
   if (looksLikeHtml) {
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const htmlTitle = titleMatch?.[1]?.replace(/\s+/g, " ").trim().slice(0, 60);
+    const isAppIndexHtml =
+      Boolean(htmlTitle?.includes("CampusFlow") || htmlTitle?.includes("學程節拍")) ||
+      trimmed.includes("/src/main.tsx") ||
+      trimmed.includes("/assets/index-");
+
     if (response.redirected || response.status === 401 || response.status === 403) {
-      throw new Error("登入驗證已逾時或需要重新授權，請重新整理頁面後再試。");
+      throw new Error(
+        `登入驗證已逾時或需要重新授權（HTTP ${response.status}），請重新整理頁面後再試。`
+      );
     }
     if (response.status >= 500) {
       throw new Error(
         `AI 後端服務暫時忙碌或連線逾時（HTTP ${response.status}），請稍後再試。`
       );
     }
+    if (isAppIndexHtml) {
+      throw new Error(
+        `目前開啟的環境（${window.location.origin}）只提供靜態網頁，未啟動 Express 後端伺服器（HTTP ${response.status}），因此無法呼叫 AI API。請使用有啟動 server.ts 的完整伺服器網址（例如 AI Studio 開發預覽或 npm run dev / npm start）。`
+      );
+    }
     throw new Error(
-      "目前連線的伺服器未回應 AI API（收到網頁 HTML 而非 JSON），請重新整理頁面或確認已連接後端伺服器。"
+      `目前連線的伺服器未回應 AI API（HTTP ${response.status}${htmlTitle ? ` · ${htmlTitle}` : ""}），請重新整理頁面或確認已連接後端伺服器。`
     );
   }
 
