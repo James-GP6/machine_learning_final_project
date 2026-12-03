@@ -1,26 +1,42 @@
 import express, { type RequestHandler } from "express";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import { applicationDefault, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { createServer as createViteServer } from "vite";
 import {
-  DailyMicroTask,
+  type DailyMicroTask,
   parseDailyTaskAIResponse,
-} from "./src/utils/dailyTaskHelpers";
-import type { AIScheduledBlock, WeeklyBlock } from "./src/types";
-import { computeWeeklyFreeSlots } from "./src/utils/scheduleHelpers";
-import { parseScheduleAdjustmentResponse } from "./src/utils/scheduleAdjustment";
+} from "./src/utils/dailyTaskHelpers.ts";
+import type { AIScheduledBlock, WeeklyBlock } from "./src/types.ts";
+import { computeWeeklyFreeSlots } from "./src/utils/scheduleHelpers.ts";
+import { parseScheduleAdjustmentResponse } from "./src/utils/scheduleAdjustment.ts";
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function readFallbackFirebaseProjectId(): string | undefined {
+  try {
+    const configPath = path.resolve(__dirname, "firebase-applet-config.json");
+    if (!fs.existsSync(configPath)) return undefined;
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf-8")) as {
+      projectId?: unknown;
+    };
+    return typeof parsed.projectId === "string" && parsed.projectId.trim()
+      ? parsed.projectId.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const PORT = Number(process.env.PORT || 3000);
-const firebaseProjectId = process.env.FIREBASE_PROJECT_ID?.trim();
+const firebaseProjectId =
+  process.env.FIREBASE_PROJECT_ID?.trim() || readFallbackFirebaseProjectId();
 const firebaseAdminApp = firebaseProjectId
   ? initializeApp(
       {
@@ -82,12 +98,11 @@ const requireFirebaseIdToken: RequestHandler = async (req, res, next) => {
     });
   }
 };
-const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 function getAIClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("MISSING_API_KEY: 尚未設定 Gemini API 金鑰。請在後端的 .env 或部署環境變數中設定 GEMINI_API_KEY。");
+    throw new Error("MISSING_API_KEY: 未偵測到 GEMINI_API_KEY，請於 Settings > Secrets 設定。");
   }
   return new GoogleGenAI({
     apiKey,
@@ -102,16 +117,13 @@ function getAIClient(): GoogleGenAI {
 function formatAIError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes("MISSING_API_KEY")) {
-    return { status: 500, message: raw.slice("MISSING_API_KEY: ".length) };
+    return { status: 500, message: raw };
   }
   if (raw.includes("PERMISSION_DENIED") || raw.includes("API_KEY_INVALID") || raw.includes("403")) {
-    return { status: 403, message: "Gemini API 金鑰無效或權限不足，請檢查後端的 GEMINI_API_KEY 與專案權限。" };
+    return { status: 403, message: "Gemini API 金鑰無效或權限不足，請檢查 Settings > Secrets 設定。" };
   }
   if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
     return { status: 429, message: "目前請求過多或配額已達上限，請稍後再試。" };
-  }
-  if (/\b503\b|\bUNAVAILABLE\b/.test(raw)) {
-    return { status: 503, message: "Gemini 目前忙碌，請稍後再試。" };
   }
   return { status: 500, message: `AI 服務處理失敗：${raw}` };
 }
@@ -530,7 +542,7 @@ ${JSON.stringify(focusLogs)}
 `;
 
       const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+        model: "gemini-4-hydrogen",
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -610,7 +622,7 @@ ${JSON.stringify(focusLogs)}
       }
       const ai = getAIClient();
       const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+        model: "gemini-4-hydrogen",
         contents: `請幫台灣大學生拆解這項任務，解決「作業太多不知道從何開始」的拖延卡關感。
 任務名稱：${task.title}
 課程/分類：${task.course}
@@ -655,11 +667,11 @@ ${JSON.stringify(focusLogs)}
     try {
       const {
         task,
-        assistMode = "general",
+        assistMode = "topic_ideation",
         messages = [],
       } = req.body as {
         task?: Partial<TaskInput>;
-        assistMode?: string;
+        assistMode: "topic_ideation" | "concept_tutor" | "task_breakdown" | "exam_prep";
         messages: Array<{ role: "user" | "model"; text: string }>;
       };
 
@@ -668,22 +680,15 @@ ${JSON.stringify(focusLogs)}
       }
 
       const modeInstructions: Record<string, string> = {
-        general:
-          "依學生的提問選擇合適的協助方式。資訊不足時，先詢問題目、目前進度或想達成的目標。",
         topic_ideation:
-          "協助發想報告主題、收斂研究問題、規劃章節或修改草稿。需要查找文獻時，建議中英文檢索關鍵字與資料來源類型，勿捏造引用。",
+          "你專長於期中/期末報告主題發想、研究問題收斂與報告架構設計。請給予台灣大學生 2-3 個有深度且可執行的切入角度，並附上建議的大綱結構。",
         concept_tutor:
-          "用直覺比喻、公式或範例解釋觀念。遇到解題請求時，從學生卡住的步驟開始，先給提示再分步引導，並提出一個理解檢核問題。",
-        code_help:
-          "協助學生讀懂錯誤訊息、定位一般程式錯誤、拆解實作和設計邊界測試。依學生提供的程式碼逐步引導。需要更多資訊時，請學生提供相關片段及預期與實際結果。",
+          "你是一位循循善誘的課業助教（TA）。請用淺顯易懂的直覺比喻、公式或範例拆解複雜觀念，避免直接丟出空泛長文，最後提出一個檢核問題確認學生理解。",
         task_breakdown:
           "你專長於將龐大作業拆解成當下 15 分鐘就能開始的行動清單，協助學生克服完美主義與拖延。",
         exam_prep:
           "你專長於考前重點濃縮、易錯題型辨析與主動回憶（Active Recall）測驗練習。",
       };
-      const modeInstruction = Object.hasOwn(modeInstructions, assistMode)
-        ? modeInstructions[assistMode]
-        : modeInstructions.general;
 
       const taskContext = task?.title
         ? `目前學生正在處理的任務資訊：
@@ -695,8 +700,8 @@ ${JSON.stringify(focusLogs)}
 - 筆記/背景：${task.notes || "無"}`
         : "目前未綁定特定作業，請依學生的提問提供大學課業協助。";
 
-      const systemInstruction = `你是「學程節拍 CampusFlow」的 AI 問答助手，請使用自然、專業且具啟發性的繁體中文回答。
-${modeInstruction}
+      const systemInstruction = `你是「學程節拍 CampusFlow」內建的大學課業協作 AI 導師，請使用自然、專業且具啟發性的繁體中文回答。
+${modeInstructions[assistMode] || modeInstructions.topic_ideation}
 
 ${taskContext}
 
@@ -709,16 +714,15 @@ ${taskContext}
       }));
 
       const response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+        model: "gemini-4-hydrogen",
         contents,
-        config: { systemInstruction },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
       });
 
-      const reply = response.text?.trim();
-      if (!reply) {
-        return res.status(502).json({ error: "Gemini 未傳回文字，請調整問題後重試。" });
-      }
-      return res.json({ reply });
+      return res.json({ reply: response.text || "抱歉，目前無法產生回覆，請重試。" });
     } catch (err) {
       const { status, message } = formatAIError(err);
       return res.status(status).json({ error: message });
@@ -726,6 +730,7 @@ ${taskContext}
   });
 
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

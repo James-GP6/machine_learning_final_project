@@ -1,5 +1,5 @@
-import { WeeklyBlock } from "../types";
-import { timeToMinutes } from "./scheduleHelpers";
+import type { WeeklyBlock } from "../types.ts";
+import { timeToMinutes } from "./scheduleHelpers.ts";
 
 export interface DailyMicroTask {
   title: string;

@@ -177,7 +177,7 @@ export const INITIAL_SCHEDULE_ANALYSIS: ScheduleAnalysis = {
     "建議現在先用 30 分鐘解決今天 17:30 到期的「突發：獎學金申請補件」（直接打開信件範本填寫聯絡資訊即可完成），消除急迫焦慮後再切換至主線作業。",
   microGapTips: [
     "課間 30 分鐘短空檔（如 11:05–11:55）直接開啟英文簡報投影片大綱，設定 20 分鐘不看手機。",
-    "下課後 16:15–17:00 先花 15 分鐘用 AI 問答發想通識報告的 3 個研究切角，降低明天動筆門檻。",
+    "下課後 16:15–17:00 先花 15 分鐘用 AI 導師產生通識報告 3 個研究切角，降低明天動筆門檻。",
   ],
   scheduledBlocks: [
     {
@@ -233,7 +233,7 @@ export const INITIAL_SCHEDULE_ANALYSIS: ScheduleAnalysis = {
       endTime: "14:40",
       slotType: "deep",
       reason: "結合你在 13:00 時段「思路清晰」的歷史紀錄，用來完成報告提案與文獻定錨。",
-      suggestedFirstStep: "到「AI 問答」請 AI 協助收斂出 1 個明確的研究問題。",
+      suggestedFirstStep: "到「課業 AI 協作中心」讓 AI 協助收斂出 1 個明確的研究問題。",
     },
   ],
   generatedAt: new Date().toISOString(),

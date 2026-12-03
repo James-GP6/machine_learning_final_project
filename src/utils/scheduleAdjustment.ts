@@ -1,5 +1,5 @@
-import { AIScheduledBlock, WeeklyBlock } from "../types";
-import { computeWeeklyFreeSlots, timeToMinutes } from "./scheduleHelpers";
+import type { AIScheduledBlock, WeeklyBlock } from "../types.ts";
+import { computeWeeklyFreeSlots, timeToMinutes } from "./scheduleHelpers.ts";
 
 export interface ScheduleAdjustmentResponse {
   shouldChange: boolean;

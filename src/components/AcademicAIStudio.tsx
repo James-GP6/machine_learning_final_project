@@ -1,25 +1,42 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Save, Send, Sparkles } from "lucide-react";
-import type { ChatMessage, TaskItem } from "../types";
+import React, { useState } from "react";
+import { Check, Copy, ExternalLink, Save, Send, Sparkles } from "lucide-react";
+import { ChatMessage, TaskItem } from "../types";
+import { buildExternalAIPrompt } from "../utils/scheduleHelpers";
 import { fetchWithFirebaseAuth } from "../firebaseApi";
 
 interface AcademicAIStudioProps {
   tasks: TaskItem[];
   selectedTaskId: string | null;
   onSelectTask: (taskId: string | null) => void;
-  onSaveTaskNotes: (taskId: string, note: string) => void;
+  onSaveExternalNotes: (taskId: string, note: string) => void;
 }
 
-const MODES = [
-  { id: "general", label: "自由問答", prompt: "" },
-  { id: "topic_ideation", label: "報告寫作", prompt: "請幫我收斂報告主題、擬章節大綱，並建議中英文文獻檢索關鍵字。" },
-  { id: "concept_tutor", label: "觀念與解題", prompt: "請根據我的題目和卡住的步驟，先給提示，再用範例說明相關觀念。" },
-  { id: "code_help", label: "程式除錯", prompt: "請根據我的程式碼與錯誤訊息，帶我定位問題並設計測試案例。" },
-  { id: "task_breakdown", label: "作業拆解", prompt: "請把這份作業拆成幾個步驟，並給我一個 15 分鐘內就能開始的行動。" },
-  { id: "exam_prep", label: "考前複習", prompt: "請整理這個主題的考試重點，並出兩題讓我練習。" },
-] as const;
+type StudioTab = "builtin" | "claude" | "chatgpt";
+type AssistMode = "topic_ideation" | "concept_tutor" | "task_breakdown" | "exam_prep";
+type ExternalGoal = "paper" | "concept" | "code" | "outline";
 
-type AssistMode = (typeof MODES)[number]["id"];
+const MODE_LABELS: Array<{ id: AssistMode; label: string; promptStarter: string }> = [
+  {
+    id: "topic_ideation",
+    label: "期中報告主題發想",
+    promptStarter: "請幫我針對這門課發想 3 個有深度的期中報告主題切角與大綱。",
+  },
+  {
+    id: "concept_tutor",
+    label: "觀念拆解教學",
+    promptStarter: "這部分觀念我有點卡住，請用生活化比喻加上步驟範例帶我理解。",
+  },
+  {
+    id: "task_breakdown",
+    label: "克服拖延第一步",
+    promptStarter: "這份作業看起來好大，請給我現在 15 分鐘內能立刻做完的起手式。",
+  },
+  {
+    id: "exam_prep",
+    label: "考前重點與測驗",
+    promptStarter: "請幫我濃縮這個主題最常考的觀念，並出 2 題隨堂測驗考我。",
+  },
+];
 
 function renderFormattedText(text: string): React.ReactNode {
   const lines = text.split("\n");
@@ -54,7 +71,7 @@ function renderFormattedText(text: string): React.ReactNode {
           );
         }
         return (
-          <div key={i} className="whitespace-pre-wrap leading-relaxed">
+          <div key={i} className="leading-relaxed">
             {renderedParts}
           </div>
         );
@@ -63,111 +80,80 @@ function renderFormattedText(text: string): React.ReactNode {
   );
 }
 
-function TaskNotes({
-  task,
-  onSave,
-}: {
-  task: TaskItem;
-  onSave: AcademicAIStudioProps["onSaveTaskNotes"];
-}) {
-  const savedNotes = task.externalAINotes ?? "";
-  const [draft, setDraft] = useState(savedNotes);
-  const [saved, setSaved] = useState(false);
-
-  return (
-    <form
-      className="space-y-2 border-t border-slate-200 pt-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSave(task.id, draft.trim());
-        setSaved(true);
-      }}
-    >
-      <label htmlFor="ai-task-notes" className="block text-xs font-medium text-slate-700">
-        任務學習筆記
-      </label>
-      <textarea
-        id="ai-task-notes"
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setSaved(false);
-        }}
-        rows={4}
-        placeholder="把報告大綱、解題重點或自己的想法存到這項任務"
-        className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-      />
-      <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          disabled={draft.trim() === savedNotes}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
-        >
-          <Save className="h-3.5 w-3.5" />
-          儲存筆記
-        </button>
-        {saved && <span role="status" className="text-xs text-slate-500">已儲存</span>}
-      </div>
-    </form>
-  );
-}
-
-function AcademicChat({ task, customTopic }: { task: TaskItem | null; customTopic: string }) {
-  const [assistMode, setAssistMode] = useState<AssistMode>("general");
+export const AcademicAIStudio: React.FC<AcademicAIStudioProps> = ({
+  tasks,
+  selectedTaskId,
+  onSelectTask,
+  onSaveExternalNotes,
+}) => {
+  const [activeTab, setActiveTab] = useState<StudioTab>("builtin");
+  const [assistMode, setAssistMode] = useState<AssistMode>("topic_ideation");
+  const [customTopic, setCustomTopic] = useState("");
   const [input, setInput] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [pending, setPending] = useState<ChatMessage | null>(null);
+  const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
-  const messageList = useRef<HTMLDivElement>(null);
-  const topic = customTopic.trim();
-  const promptStarter = MODES.find((mode) => mode.id === assistMode)?.prompt;
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: "welcome-msg",
+      role: "model",
+      text: "你好！我是內建的大學課業協作導師。請先在左側選擇一項待辦作業，或直接輸入期中報告構想與難懂的課業問題，我會立即提供主題切角、大綱與學習步驟。",
+      timestamp: new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" }),
+    },
+  ]);
 
-  useEffect(() => {
-    const list = messageList.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, pending, chatError]);
+  const [externalGoal, setExternalGoal] = useState<ExternalGoal>("paper");
+  const [copiedProvider, setCopiedProvider] = useState<"claude" | "chatgpt" | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [savedNotice, setSavedNotice] = useState(false);
 
-  async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = input.trim();
-    if (!text || pending) return;
+  const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
 
-    const userMessage: ChatMessage = {
+  const handleSendMessage = async (textOverride?: string) => {
+    const text = (textOverride ?? input).trim();
+    if (!text || isSending) return;
+
+    const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: "user",
       text,
       timestamp: new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" }),
     };
-    const conversation = [...messages, userMessage];
-    setPending(userMessage);
+
+    const nextMessages = [...messages, userMsg];
+    setMessages(nextMessages);
+    if (!textOverride) setInput("");
+    setIsSending(true);
     setChatError(null);
 
     try {
-      const response = await fetchWithFirebaseAuth("/api/ai/study-assist", {
+      const res = await fetchWithFirebaseAuth("/api/ai/study-assist", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          task: task
+          task: selectedTask
             ? {
-                title: task.title,
-                course: task.course,
-                difficulty: task.difficulty,
-                importance: task.importance,
-                deadline: task.deadline,
-                notes: task.notes,
+                title: selectedTask.title,
+                course: selectedTask.course,
+                difficulty: selectedTask.difficulty,
+                importance: selectedTask.importance,
+                deadline: selectedTask.deadline,
+                notes: selectedTask.notes,
               }
-            : topic
-              ? { title: topic, course: "自訂學習主題" }
-              : undefined,
+            : customTopic
+            ? { title: customTopic, course: "自訂學習主題" }
+            : undefined,
           assistMode,
-          messages: conversation.map(({ role, text }) => ({ role, text })),
+          messages: nextMessages
+            .filter((m) => m.id !== "welcome-msg")
+            .map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "無法取得 AI 回覆");
-
-      setMessages([
-        ...conversation,
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "無法取得 AI 回覆");
+      }
+      setMessages((prev) => [
+        ...prev,
         {
           id: `m-${Date.now()}`,
           role: "model",
@@ -175,184 +161,350 @@ function AcademicChat({ task, customTopic }: { task: TaskItem | null; customTopi
           timestamp: new Date().toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" }),
         },
       ]);
-      setInput("");
-    } catch (error) {
-      setChatError(error instanceof Error ? error.message : "連線異常，請稍後重試");
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "連線異常，請稍後重試");
     } finally {
-      setPending(null);
+      setIsSending(false);
     }
-  }
+  };
+
+  const generatedPrompt =
+    activeTab === "claude"
+      ? buildExternalAIPrompt("claude", selectedTask, customTopic, externalGoal)
+      : buildExternalAIPrompt("chatgpt", selectedTask, customTopic, externalGoal);
+
+  const handleCopyPrompt = async (provider: "claude" | "chatgpt") => {
+    try {
+      await navigator.clipboard.writeText(generatedPrompt);
+      setCopiedProvider(provider);
+      setTimeout(() => setCopiedProvider(null), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
+
+  const handleSaveTaskNote = () => {
+    if (!selectedTask || !noteDraft.trim()) return;
+    onSaveExternalNotes(selectedTask.id, noteDraft.trim());
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2000);
+  };
 
   return (
-    <section
-      aria-label="AI 問答對話"
-      className="xl:col-span-8 flex h-[580px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs"
-    >
-      <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-6">
-        {MODES.map((mode) => (
-          <button
-            key={mode.id}
-            type="button"
-            aria-pressed={assistMode === mode.id}
-            disabled={!!pending}
-            onClick={() => setAssistMode(mode.id)}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-              assistMode === mode.id
-                ? "border-blue-600 bg-blue-600 text-white"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            }`}
-          >
-            {mode.label}
-          </button>
-        ))}
-      </div>
-
-      <div ref={messageList} role="log" className="flex-1 space-y-5 overflow-y-auto px-4 py-5 sm:px-6">
-        {!messages.length && !pending && !chatError && (
-          <p className="text-sm leading-relaxed text-slate-500">
-            貼上題目、寫下報告構想，或說說你卡在哪一步。你可以選擇上方的模式來調整回答方式。
-          </p>
-        )}
-        {(pending ? [...messages, pending] : messages).map((message) => (
-          <div
-            key={message.id}
-            className={`flex flex-col ${message.role === "user" ? "items-end" : "items-start"}`}
-          >
-            <div
-              className={`max-w-[90%] wrap-break-word rounded-2xl px-4 py-3.5 text-sm ${
-                message.role === "user"
-                  ? "whitespace-pre-wrap bg-blue-600 leading-relaxed text-white"
-                  : "border border-slate-200/80 bg-slate-50 text-slate-800"
-              }`}
-            >
-              {message.role === "user" ? message.text : renderFormattedText(message.text)}
-            </div>
-            <span className="mt-1.5 px-1 text-[11px] text-slate-500">
-              {message.role === "user" ? "你" : "AI"} · {message.timestamp}
-            </span>
-          </div>
-        ))}
-        {pending && (
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-            AI 正在回答…
-          </div>
-        )}
-        {chatError && (
-          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-700">
-            {chatError}
-          </div>
-        )}
-      </div>
-
-      <form onSubmit={sendMessage} className="space-y-2 border-t border-slate-200 p-4 sm:p-5">
-        {promptStarter && (
-          <button
-            type="button"
-            onClick={() => setInput(promptStarter)}
-            disabled={!!pending || !!input.trim()}
-            className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-200 disabled:opacity-50"
-          >
-            帶入提問範例
-          </button>
-        )}
-        <div className="flex items-end gap-2.5">
-          <textarea
-            aria-label="課業問題"
-            rows={2}
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            disabled={!!pending}
-            placeholder="輸入課業問題或貼上題目"
-            className="min-w-0 flex-1 resize-none rounded-xl border border-slate-300 px-4 py-2.5 text-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-          />
-          <button
-            type="submit"
-            disabled={!!pending || !input.trim()}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            <Send className="h-4 w-4" />
-            發送
-          </button>
-        </div>
-      </form>
-    </section>
-  );
-}
-
-export function AcademicAIStudio({
-  tasks,
-  selectedTaskId,
-  onSelectTask,
-  onSaveTaskNotes,
-}: AcademicAIStudioProps) {
-  const [customTopic, setCustomTopic] = useState("");
-  const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
-
-  return (
-    <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-      <div className="space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs xl:col-span-4">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      {/* Left: Task Context Selector */}
+      <div className="xl:col-span-4 bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 space-y-4">
         <div>
-          <h2 className="text-base font-bold text-slate-900">作業背景</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            選取任務後，提問時會一併將課程、截止日期與作業描述送給 AI。
+          <h2 className="text-base font-bold text-slate-900">選擇要協助的作業</h2>
+          <p className="text-xs text-slate-500 mt-1">
+            綁定任務後，內建 AI 導師與 Claude / ChatGPT 提示詞都會自動帶入課程與截止細節。
           </p>
         </div>
 
-        <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
           <button
-            type="button"
             onClick={() => onSelectTask(null)}
-            aria-pressed={!selectedTask}
-            className={`w-full rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors ${
-              selectedTask
-                ? "border-slate-200 text-slate-700 hover:bg-slate-50"
-                : "border-blue-600 bg-blue-50/70 font-semibold text-blue-800"
+            className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs transition-colors ${
+              selectedTaskId === null
+                ? "border-blue-600 bg-blue-50/70 text-blue-800 font-semibold"
+                : "border-slate-200 hover:bg-slate-50 text-slate-700"
             }`}
           >
-            不綁定特定作業
+            不綁定特定作業（自由課業發想）
           </button>
           {tasks
-            .filter((task) => task.status !== "done" || task.id === selectedTask?.id)
-            .map((task) => (
-              <button
-                key={task.id}
-                type="button"
-                onClick={() => onSelectTask(task.id)}
-                aria-pressed={task.id === selectedTask?.id}
-                className={`w-full rounded-xl border px-3.5 py-3 text-left transition-colors ${
-                  task.id === selectedTask?.id
-                    ? "border-blue-600 bg-blue-50/70"
-                    : "border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                <div className="text-[11px] text-slate-500">
-                  {task.course} · {task.importance} 級 · 難度 {task.difficulty}/5
-                </div>
-                <div className="mt-0.5 line-clamp-2 text-xs font-semibold text-slate-900">{task.title}</div>
-              </button>
-            ))}
+            .filter((t) => t.status !== "done")
+            .map((task) => {
+              const active = selectedTaskId === task.id;
+              return (
+                <button
+                  key={task.id}
+                  onClick={() => {
+                    onSelectTask(task.id);
+                    setNoteDraft(task.externalAINotes || "");
+                  }}
+                  className={`w-full text-left px-3.5 py-3 rounded-xl border transition-colors ${
+                    active
+                      ? "border-blue-600 bg-blue-50/70"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <div className="text-[11px] text-slate-500">
+                    {task.course} · {task.importance} 級 · 難度 {task.difficulty}/5
+                  </div>
+                  <div className="text-xs font-semibold text-slate-900 mt-0.5 line-clamp-2">
+                    {task.title}
+                  </div>
+                </button>
+              );
+            })}
         </div>
 
-        {selectedTask ? (
-          <TaskNotes key={selectedTask.id} task={selectedTask} onSave={onSaveTaskNotes} />
-        ) : (
+        {!selectedTask && (
           <div>
-            <label htmlFor="ai-custom-topic" className="mb-1.5 block text-xs font-medium text-slate-700">
-              自訂學習主題（選填）
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              自訂報告或學習主題
             </label>
             <input
-              id="ai-custom-topic"
+              type="text"
               value={customTopic}
-              onChange={(event) => setCustomTopic(event.target.value)}
-              placeholder="例如：機器學習模型評估"
-              className="w-full rounded-lg border border-slate-300 px-3.5 py-2 text-xs"
+              onChange={(e) => setCustomTopic(e.target.value)}
+              placeholder="例如：生成式 AI 對大學生學習動機的影響"
+              className="w-full px-3.5 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
             />
           </div>
         )}
+
+        {selectedTask && selectedTask.externalAINotes && (
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
+            <div className="font-semibold text-slate-800">已保存的 AI 討論筆記</div>
+            <p className="text-slate-600 whitespace-pre-wrap line-clamp-4 leading-relaxed">
+              {selectedTask.externalAINotes}
+            </p>
+          </div>
+        )}
       </div>
 
-      <AcademicChat key={selectedTask?.id ?? "unbound"} task={selectedTask} customTopic={customTopic} />
+      {/* Right: Multi-AI Workspace */}
+      <div className="xl:col-span-8 bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden flex flex-col">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+            <button
+              onClick={() => setActiveTab("builtin")}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeTab === "builtin"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              內建課業導師（即時對話）
+            </button>
+            <button
+              onClick={() => setActiveTab("claude")}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeTab === "claude"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Claude 報告寫作橋接
+            </button>
+            <button
+              onClick={() => setActiveTab("chatgpt")}
+              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                activeTab === "chatgpt"
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              ChatGPT 解題學習橋接
+            </button>
+          </div>
+        </div>
+
+        {activeTab === "builtin" ? (
+          <div className="flex flex-col h-[580px]">
+            <div className="px-6 py-3 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2 overflow-x-auto">
+              {MODE_LABELS.map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setAssistMode(m.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                    assistMode === m.id
+                      ? "bg-blue-600 border-blue-600 text-white"
+                      : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    msg.role === "user" ? "items-end" : "items-start"
+                  }`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-4 py-3.5 text-sm ${
+                      msg.role === "user"
+                        ? "bg-blue-600 text-white leading-relaxed whitespace-pre-wrap"
+                        : "bg-slate-50 text-slate-800 border border-slate-200/80"
+                    }`}
+                  >
+                    {msg.role === "user" ? msg.text : renderFormattedText(msg.text)}
+                  </div>
+                  <span className="text-[11px] text-slate-400 font-mono-tabular mt-1.5 px-1">
+                    {msg.role === "user" ? "你" : "課業 AI 導師"} · {msg.timestamp}
+                  </span>
+                </div>
+              ))}
+              {isSending && (
+                <div className="text-xs text-slate-500 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                  正在整理課業建議與架構...
+                </div>
+              )}
+              {chatError && (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                  {chatError}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 border-t border-slate-200 bg-white space-y-3">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                {MODE_LABELS.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => handleSendMessage(m.promptStarter)}
+                    disabled={isSending}
+                    className="px-3 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  >
+                    一鍵提問：{m.label}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendMessage();
+                }}
+                className="flex items-center gap-2.5"
+              >
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="輸入期中報告構想、卡住的題目或想釐清的觀念..."
+                  className="flex-1 px-4 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+                <button
+                  type="submit"
+                  disabled={isSending || !input.trim()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <Send className="w-4 h-4" />
+                  發送
+                </button>
+              </form>
+            </div>
+          </div>
+        ) : (
+          <div className="p-6 space-y-5">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-slate-900">
+                {activeTab === "claude"
+                  ? "Claude 深度報告與結構化寫作橋接"
+                  : "ChatGPT 互動解題與跨域發想橋接"}
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                {activeTab === "claude"
+                  ? "一鍵複製下方為 Claude 最佳化的 XML 結構化提示詞並開啟討論，完成後可將重點貼回下方保存。"
+                  : "一鍵複製下方為 ChatGPT 最佳化的蘇格拉底式解題提示詞並開啟討論，完成後可將重點貼回下方保存。"}
+              </p>
+            </div>
+
+            <div>
+              <div className="text-xs font-medium text-slate-700 mb-2">選擇本次課業協助目標</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: "paper", label: "報告主題發想" },
+                    { id: "outline", label: "章節大綱與文獻" },
+                    { id: "concept", label: "觀念直覺講解" },
+                    { id: "code", label: "程式與邏輯除錯" },
+                  ] as const
+                ).map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => setExternalGoal(g.id)}
+                    className={`py-2 px-3 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      externalGoal === g.id
+                        ? "bg-blue-50 border-blue-600 text-blue-700"
+                        : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-medium text-slate-700">自動組裝的專屬提示詞</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleCopyPrompt(activeTab)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    {copiedProvider === activeTab ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        已複製提示詞
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        複製提示詞
+                      </>
+                    )}
+                  </button>
+                  <a
+                    href={activeTab === "claude" ? "https://claude.ai/new" : "https://chatgpt.com/"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    開啟 {activeTab === "claude" ? "Claude" : "ChatGPT"}
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              </div>
+              <pre className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap font-sans leading-relaxed">
+                {generatedPrompt}
+              </pre>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-700">
+                  將 {activeTab === "claude" ? "Claude" : "ChatGPT"} 討論精華存回此任務筆記
+                </label>
+                {savedNotice && (
+                  <span className="text-xs font-medium text-emerald-600">已保存至任務筆記</span>
+                )}
+              </div>
+              <textarea
+                rows={4}
+                value={noteDraft}
+                onChange={(e) => setNoteDraft(e.target.value)}
+                placeholder={
+                  selectedTask
+                    ? `貼上 ${activeTab === "claude" ? "Claude" : "ChatGPT"} 給你的報告大綱或解題關鍵...`
+                    : "請先在左側選取一項作業，即可將討論結果保存至該作業。"
+                }
+                disabled={!selectedTask}
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={handleSaveTaskNote}
+                  disabled={!selectedTask || !noteDraft.trim()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  儲存為任務課業筆記
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
-}
+};
